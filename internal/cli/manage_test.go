@@ -257,3 +257,12 @@ func TestPortsNullUpdate(t *testing.T) {
 		t.Fatal(code, err)
 	}
 }
+
+func TestPortsNoneAlias(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
+	code, err := manage(t.Context(), config.Options{Etc: root}, "ports", []string{"-c", "-p", "local", "-m", "none", "-M", t.TempDir()}, false)
+	if code != 0 || err != nil || field(root, "poudriere.d/ports/local/method") != "null" {
+		t.Fatal(code, err)
+	}
+}

@@ -368,6 +368,9 @@ func createTree(ctx context.Context, c config.Settings, f flags, base, name stri
 		method, kind = "http", "jails"
 	}
 	method = cmp.Or(f.get('m'), method)
+	if !jail && method == "none" {
+		method = "null"
+	}
 	if strings.HasPrefix(method, "git") || strings.HasPrefix(method, "svn") {
 		if f.has('U') {
 			method = sourceMethod(method, f.get('U'))
@@ -409,6 +412,9 @@ func createTree(ctx context.Context, c config.Settings, f flags, base, name stri
 	}
 	mnt := f.get('M')
 	if method == "null" && !jail {
+		if mnt == "" {
+			return 1, errors.New("-m null requires -M to specify the existing ports tree")
+		}
 		if mnt == "/" {
 			return terminal(c.Colors).diagnostic(1, "ports create", "cannot use / for -M", false)
 		}
