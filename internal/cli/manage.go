@@ -334,7 +334,11 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 			if !owned {
 				terminal(c.Colors).notice("[00:00:00]", c.Colors.Warn, "Warning", "Cannot verify ownership, preserving "+mnt, false)
 			} else if _, err := os.Lstat(mnt); !os.IsNotExist(err) || dataset != "" && dataset != "none" {
-				if err := removeManaged(ctx, mnt, dataset); err != nil {
+				if dataset == "none" {
+					dataset = ""
+				}
+				tree := managedTree{path: mnt, dataset: dataset, shellJail: jail && field(dir, "managed") == ""}
+				if err := tree.remove(ctx); err != nil {
 					return 1, err
 				}
 			}

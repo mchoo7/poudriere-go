@@ -124,6 +124,29 @@ for fs in none ${2:+"$2/${work##*/}"}; do
     run jail -dy -j retry
     test ! -e "$work/jails/retry"
 done
+if [ "$#" = 2 ]; then
+    # A shell jail has no managed marker and markfs creates @clean.
+    fs="$2/${work##*/}/jails/legacy"
+    mkdir -p "$etc/poudriere.d/jails/legacy"
+    zfs create -p -o mountpoint="$work/jails/legacy" "$fs"
+    zfs snapshot "$fs@clean"
+    reg="$etc/poudriere.d/jails/legacy"
+    echo "$fs" >"$reg/fs"
+    echo "$work/jails/legacy" >"$reg/mnt"
+    echo http >"$reg/method"
+    echo amd64 >"$reg/arch"
+    echo 14.5-RELEASE >"$reg/version"
+    date +%s >"$reg/timestamp"
+    zfs snapshot "$fs@keep"
+    if run -s ZPOOL="$2" -s ZROOTFS="/${work##*/}" jail -dy -j legacy; then exit 1; fi
+    zfs list -t snapshot "$fs@clean" >/dev/null
+    zfs destroy "$fs@keep"
+    run -s ZPOOL="$2" -s ZROOTFS="/${work##*/}" jail -dy -j legacy
+    if zfs list "$fs" >/dev/null 2>&1; then exit 1; fi
+    test ! -e "$work/jails/legacy"
+    zfs destroy "${fs%/*}"
+    zfs destroy "$2/${work##*/}"
+fi
 # Refuse to traverse or detach an unrelated mount, even with a space
 # in its path. Report both the install failure and the cleanup failure.
 cat >"$work/fail/Makefile" <<'MAKE'

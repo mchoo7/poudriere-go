@@ -20,6 +20,7 @@ type managedTree struct {
 	path, dataset string
 	dir, root     os.FileInfo
 	jail          bool
+	shellJail     bool // the shell marks a newly installed ZFS jail with @clean
 }
 
 func (t *managedTree) create(ctx context.Context, path, dataset string) error {
@@ -115,7 +116,7 @@ func (t managedTree) destroyDataset(ctx context.Context) error {
 	if strings.TrimSuffix(string(out), "\n") != t.path {
 		return errors.New("dataset mountpoint changed")
 	}
-	if t.dir != nil {
+	if t.dir != nil || t.shellJail {
 		// Only discard snapshots of the leaf we just created. Recursive
 		// destruction could also remove unrelated child datasets.
 		out, err = exec.CommandContext(ctx, "/sbin/zfs", "list", "-H", "-d", "1", "-t", "snapshot", "-o", "name", t.dataset).Output()
@@ -123,7 +124,14 @@ func (t managedTree) destroyDataset(ctx context.Context) error {
 			return fmt.Errorf("checking snapshots of %s: %w", t.dataset, err)
 		}
 		if len(out) > 0 {
-			if err = runTool(ctx, "/sbin/zfs", "destroy", t.dataset+"@%"); err != nil {
+			target := t.dataset + "@%"
+			if t.shellJail {
+				target = t.dataset + "@clean"
+				if strings.TrimSpace(string(out)) != target {
+					return fmt.Errorf("refusing to destroy additional snapshots of %s", t.dataset)
+				}
+			}
+			if err = runTool(ctx, "/sbin/zfs", "destroy", target); err != nil {
 				return err
 			}
 		}
