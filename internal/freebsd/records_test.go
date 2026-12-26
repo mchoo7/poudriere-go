@@ -570,3 +570,33 @@ func TestReuseNativeStageAcrossNames(t *testing.T) {
 		t.Fatal(files, err)
 	}
 }
+
+func TestKillMaintenance(t *testing.T) {
+	root := testutil.Crash(t, func(root string, kill func()) {
+		if err := os.Mkdir(root+"/All", 0755); err != nil {
+			t.Fatal(err)
+		}
+		r, err := openRepository(root, "repo-aborted", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := r.Reindex(); !ok || err != nil {
+			t.Fatal(err)
+		}
+		kill()
+	})
+	if err := os.Mkdir(root+"/.real_repo-unrelated", 0755); err != nil {
+		t.Fatal(err)
+	}
+	r, err := openRepository(root, "retry", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, err = os.Stat(root + "/.real_repo-aborted"); !os.IsNotExist(err) {
+		t.Fatal("leaked maintenance stage", err)
+	}
+	if _, err = os.Stat(root + "/.real_repo-unrelated"); err != nil {
+		t.Fatal(err)
+	}
+}

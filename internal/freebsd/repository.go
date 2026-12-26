@@ -186,7 +186,7 @@ func repositoryAt(root, name string, dry bool, logRoot, master string) (*Reposit
 		return r, nil
 	}
 	if st, err := os.Lstat(r.dir); os.IsNotExist(err) {
-		if err = r.createGeneration(); err != nil {
+		if err = r.createGeneration(false); err != nil {
 			return nil, err
 		}
 	} else {
@@ -232,6 +232,9 @@ func repositoryAt(root, name string, dry bool, logRoot, master string) (*Reposit
 
 func (r *Repository) Close() error {
 	err := r.discardMaintenance()
+	if err == nil && r.maintenance != nil {
+		err = r.finishPreparation()
+	}
 	if r.db != nil {
 		err = errors.Join(err, r.db.Close())
 	}
@@ -772,12 +775,20 @@ func (r *Repository) Publish(ctx context.Context, g *engine.Graph, built map[str
 	if err := r.publish(ctx, g, built); err != nil {
 		return err
 	}
+	if r.maintenance != nil {
+		if err := r.finishPreparation(); err != nil {
+			return err
+		}
+		r.maintenance = nil
+	}
 	return r.published()
 }
 
 func (r *Repository) publish(ctx context.Context, g *engine.Graph, built map[string]bool) error {
-	if err := r.finishPreparation(); err != nil {
-		return err
+	if r.maintenance == nil {
+		if err := r.finishPreparation(); err != nil {
+			return err
+		}
 	}
 	if err := r.checkMigration(); err != nil {
 		return err
@@ -1072,11 +1083,10 @@ func (r *Repository) prune(selected map[string]bool, inverse, reverse bool, acce
 	if e != nil {
 		return false, e
 	}
-	if e = os.Mkdir(r.dir, 0755); e != nil {
-		return false, e
+	if _, e = os.Lstat(r.dir); !os.IsNotExist(e) {
+		return false, fmt.Errorf("repository stage already exists: %s", r.dir)
 	}
-	r.maintenance, e = os.Lstat(r.dir)
-	if e != nil {
+	if e = r.createGeneration(true); e != nil {
 		return false, e
 	}
 	// pkgclean -A leaves an empty All directory for package consumers.

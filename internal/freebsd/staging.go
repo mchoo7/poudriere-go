@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
+
+	"poudriere/internal/build"
 )
 
 const preparing = ".poudriere-preparing"
@@ -18,9 +21,12 @@ func directoryID(st os.FileInfo) string {
 
 // Before installing an empty generation, bind its inode and nonce to the
 // locked repository. Until the inventory is complete no workers use it.
-func (r *Repository) createGeneration() error {
+func (r *Repository) createGeneration(maintenance bool) error {
 	db, err := r.database()
 	if err != nil {
+		return err
+	}
+	if err = r.recoverMaintenance(); err != nil {
 		return err
 	}
 	var random [16]byte
@@ -28,6 +34,9 @@ func (r *Repository) createGeneration() error {
 		return err
 	}
 	token := fmt.Sprintf("%x", random)
+	if maintenance {
+		token = "maintenance-" + token
+	}
 	tmp := filepath.Join(r.root, ".preparing-"+token)
 	if err = os.Mkdir(tmp, 0755); err != nil {
 		return err
@@ -55,6 +64,9 @@ func (r *Repository) createGeneration() error {
 		return err
 	}
 	r.created = true
+	if maintenance {
+		r.maintenance = st
+	}
 	return syncDirectory(r.root)
 }
 
@@ -96,7 +108,7 @@ func (r *Repository) restartPreparation() error {
 	if err = os.Rename(r.dir, filepath.Join(tmp, "incomplete")); err != nil {
 		return err
 	}
-	return r.createGeneration()
+	return r.createGeneration(false)
 }
 
 func (r *Repository) finishPreparation() error {
@@ -149,6 +161,9 @@ func (r *Repository) CommitCleanup() error {
 	if r.cleaning == nil || st == nil || !os.SameFile(st, r.cleaning) {
 		return errors.New("staging directory changed during pkgclean")
 	}
+	if err = r.finishPreparation(); err != nil {
+		return err
+	}
 	if err = r.verifyCarried(); err != nil {
 		return err
 	}
@@ -168,4 +183,54 @@ func (r *Repository) CommitCleanup() error {
 		return err
 	}
 	return os.RemoveAll(backup)
+}
+
+// A SIGKILL bypasses Close. Only reap one-shot maintenance directories
+// identified by both the private receipt and the filesystem identity.
+// Resumable builds can have arbitrary names, including repo-* and clean-*.
+func (r *Repository) recoverMaintenance() error {
+	rows, err := r.db.Query("SELECT name,token,identity FROM repository_preparations WHERE repository=? AND token GLOB 'maintenance-*'", r.repoID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type stage struct{ name, token, id string }
+	var list []stage
+	for rows.Next() {
+		var s stage
+		if err = rows.Scan(&s.name, &s.token, &s.id); err != nil {
+			return err
+		}
+		list = append(list, s)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, s := range list {
+		n, ok := strings.CutPrefix(s.name, ".real_")
+		if !ok || !build.Valid(n) {
+			return errors.New("invalid maintenance generation")
+		}
+		dir := filepath.Join(r.root, s.name)
+		st, e := os.Lstat(dir)
+		if e != nil && !os.IsNotExist(e) {
+			return e
+		}
+		if e == nil && st.IsDir() && directoryID(st) == s.id {
+			token, e := readMarker(dir, preparing)
+			if e != nil {
+				return e
+			}
+			if token == s.token {
+				old := &Repository{root: r.root, repoID: r.repoID, db: r.db, dir: dir, generation: s.name, maintenance: st}
+				if e = old.discardMaintenance(); e != nil {
+					return e
+				}
+			}
+		}
+		if _, err = r.db.Exec("DELETE FROM repository_preparations WHERE repository=? AND token=?", r.repoID, s.token); err != nil {
+			return err
+		}
+	}
+	return nil
 }
