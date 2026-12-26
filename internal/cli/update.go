@@ -18,6 +18,10 @@ import (
 
 var releaseTarget = regexp.MustCompile(`^[0-9]+\.[0-9]+-(RELEASE|BETA[0-9]+|RC[0-9]+)(-p[0-9]+)?$`)
 
+func autoUpdateRelease(method, version string) bool {
+	return (method == "http" || method == "ftp" || method == "ftp-archive") && strings.Contains(version, "-RELEASE")
+}
+
 // freebsd-update uses a symlink named after the newline-terminated
 // basedir as its transaction marker. Upgrades can pause after installing
 // the kernel and again before deleting libraries from the old world.

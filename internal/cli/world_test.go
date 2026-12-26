@@ -113,3 +113,12 @@ func TestExtraDists(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestReleaseUpdateMethods(t *testing.T) {
+	for _, m := range []string{"http", "ftp", "ftp-archive", "url=file:///tmp", "tar=base", "freebsdci"} {
+		want := !strings.Contains(m, "=") && m != "freebsdci"
+		if autoUpdateRelease(m, "14.5-RELEASE") != want || autoUpdateRelease(m, "16.0-CURRENT") {
+			t.Fatal(m)
+		}
+	}
+}

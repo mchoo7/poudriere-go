@@ -521,7 +521,13 @@ func createTree(ctx context.Context, c config.Settings, f flags, base, name stri
 			}
 			version = meta["version"]
 		}
-		// Leave a managed tree intact after registration.
+		// Update before committing the registration so failures unwind the
+		// installation together with its filesystem.
+		if jail && !f.has('F') && autoUpdateRelease(method, version) {
+			if err = updateRelease(ctx, "", mnt, version, arch, ""); err != nil {
+				return 1, err
+			}
+		}
 		if !f.has('F') {
 			if err = checkTree(mnt, jail); err != nil {
 				return 1, err
