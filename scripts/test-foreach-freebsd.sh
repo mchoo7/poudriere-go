@@ -60,7 +60,12 @@ for list in invalid duplicate absent; do
         rc=0
         "$bin" -e "$etc" foreachport -j each -J 1 -f "$list" fail >"$side.out" 2>"$side.err" || rc=$?
         if [ "$list" = absent ]; then test "$rc" = 0; else test "$rc" = 1; fi
-        sed -nE 's/^.*(Nonexistent origin listed:|foreachport.sh:168:|fopen:|Warning: \(ports-mgmt\/pkg\): failure)/\1/p' "$side.err" >"$side.diag"
+        awk '
+            /Nonexistent origin listed:|nonexistent origin:/ { print "missing origin" }
+            /Fatal errors encountered processing ports|failed to process ports/ { print "failed" }
+            /fopen:|foreachport: open / { print "missing list" }
+            /Warning: \(ports-mgmt\/pkg\): failure/ { print "script failure" }
+        ' "$side.err" >"$side.diag"
         test -s "$side.diag"
     done
     diff -u old.diag new.diag

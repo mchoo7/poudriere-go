@@ -43,7 +43,7 @@ func status(o config.Options, args []string) (int, error) {
 		return nil
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, "Error: status:", err)
 		fmt.Print(statusUsage)
 		return 64, nil
 	}
@@ -63,8 +63,7 @@ func status(o config.Options, args []string) (int, error) {
 	root := filepath.Join(cfg.Data, "logs", "bulk")
 	store, err := build.Open(root)
 	if os.IsNotExist(err) {
-		ui.notice("=>>", ui.Error, "Error", fmt.Sprintf("/usr/local/share/poudriere/status.sh:for_each_build:11:Log path %s does not exist.", root), false)
-		return 1, nil
+		return ui.diagnostic(1, "status", "log directory does not exist: "+root, false)
 	}
 	if err != nil {
 		return 1, err

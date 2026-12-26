@@ -42,7 +42,7 @@ type Limits struct {
 type MissingConfig struct{ Base string }
 
 func (e MissingConfig) Error() string {
-	return fmt.Sprintf("Unable to find a readable poudriere.conf in %s or %s", e.Base, filepath.Join(e.Base, "poudriere.d"))
+	return fmt.Sprintf("cannot find a readable poudriere.conf in %s or %s", e.Base, filepath.Join(e.Base, "poudriere.d"))
 }
 
 type ShellError struct{ *exec.ExitError }

@@ -185,7 +185,7 @@ _mastermnt() {
         _pd_id=$(printf %s "$_pd_id" | cut -c1-6)
         _pd_mnt="$POUDRIERE_DATA/.m/$_pd_id/ref"
         if [ $((${#_pd_mnt} + ${#_pd_suffix})) -ge $((_pd_max-1)) ]; then
-            echo "[00:00:00] Error: Mountpath '$_pd_mnt' exceeds system MNAMELEN limit of $_pd_max. Unable to mount. Try shortening BASEFS." >&2
+            echo "Error: mount path '$_pd_mnt' exceeds system MNAMELEN limit of $_pd_max. Unable to mount. Try shortening BASEFS." >&2
             return 1
         fi
         printf '%s[00:00:00] %s%sWarning:%s %s%s\n' "$COLOR_WARN" "$COLOR_RESET" "$COLOR_WARN" "$COLOR_RESET" "MASTERNAME '$MASTERNAME' too long for mounting, using hashed version of '$_pd_id'" "$COLOR_RESET" >&2
@@ -246,9 +246,9 @@ badd() {
 }
 _pd_hook_args() {
     case $1 in
-        run_hook) _pd_error 70 eargs:120 "run_hook: 3-4 arguments expected:
+        run_hook) _pd_error 70 "run_hook: 3-4 arguments expected:
 	Expected: run_hook [-v] hook event args" ;;
-        run_hook_file) _pd_error 70 eargs:120 "run_hook_file: 7-8 arguments expected:
+        run_hook_file) _pd_error 70 "run_hook_file: 7-8 arguments expected:
 	Expected: run_hook_file [-v] hookfile hook event build_url log_url log args" ;;
     esac
 }
@@ -258,10 +258,10 @@ run_hook() {
     local OPTIND=1 _pd_opt _pd_verbose= _pd_dir _pd_hook _pd_event
     local _pd_build= _pd_logs= _pd_log=
     [ "$#" -ge 2 ] || _pd_hook_args run_hook
-    while getopts v _pd_opt; do
+    while getopts :v _pd_opt; do
         case $_pd_opt in
             v) _pd_verbose=-v ;;
-            *) _pd_error 64 run_hook:10 "run_hook: Invalid flag" ;;
+            *) _pd_error 64 "run_hook: unknown option -$OPTARG" ;;
         esac
     done
     shift $((OPTIND - 1))
@@ -279,10 +279,10 @@ run_hook_file() {
     local OPTIND=1 _pd_opt _pd_verbose=0 _pd_path _pd_hook _pd_event
     local BUILD_URL LOG_URL LOG
     [ "$#" -ge 6 ] || _pd_hook_args run_hook_file
-    while getopts v _pd_opt; do
+    while getopts :v _pd_opt; do
         case $_pd_opt in
             v) _pd_verbose=1 ;;
-            *) _pd_error 64 run_hook_file:11 "run_hook_file: Invalid flag" ;;
+            *) _pd_error 64 "run_hook_file: unknown option -$OPTARG" ;;
         esac
     done
     shift $((OPTIND - 1))
@@ -300,6 +300,6 @@ run_hook_file() {
         export BUILDNAME="${BUILDNAME-}" JAILNAME="${JAILNAME-}" PTNAME="${PTNAME-}" SETNAME="${SETNAME-}"
         export PACKAGES="${PACKAGES-}" PACKAGES_ROOT="${PACKAGES_ROOT-}" VERBOSE="${VERBOSE:-0}"
         exec /bin/sh "$_pd_path" "$_pd_event" "$@" </dev/null
-    ) || _pd_error 1 run_hook_file:58 "Hook $_pd_path for '$_pd_hook:$_pd_event' returned non-zero"
+    ) || _pd_error 1 "Hook $_pd_path for '$_pd_hook:$_pd_event' returned non-zero"
 }
 `

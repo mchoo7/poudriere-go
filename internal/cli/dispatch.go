@@ -36,6 +36,10 @@ type invocation struct {
 	args             []string
 }
 
+type flagError string
+
+func (e flagError) Error() string { return string(e) }
+
 // getopts consumes short options up to the first operand. A value may
 // immediately follow an option, including in a cluster (e.g. -vve/etc).
 func getopts(args []string, spec string, set func(byte, string) error) ([]string, error) {
@@ -53,7 +57,7 @@ func getopts(args []string, spec string, set func(byte, string) error) ([]string
 			cluster = cluster[1:]
 			i := strings.IndexByte(spec, k)
 			if i < 0 || k == ':' {
-				return nil, fmt.Errorf("Illegal option -%c", k)
+				return nil, flagError(fmt.Sprintf("unknown option -%c", k))
 			}
 			value := ""
 			if i+1 < len(spec) && spec[i+1] == ':' {
@@ -62,7 +66,7 @@ func getopts(args []string, spec string, set func(byte, string) error) ([]string
 				} else if len(args) > 0 {
 					value, args = args[0], args[1:]
 				} else {
-					return nil, fmt.Errorf("No arg for -%c option", k)
+					return nil, flagError(fmt.Sprintf("option -%c requires an argument", k))
 				}
 			}
 			if err := set(k, value); err != nil {
@@ -147,8 +151,13 @@ func Run(ctx context.Context, args []string) (code int, failure error) {
 		return 0, nil
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, "Error:", err)
 	}
+	defer func() {
+		if failure != nil {
+			failure = fmt.Errorf("%s: %w", c.command, failure)
+		}
+	}()
 	switch c.command {
 	case "web":
 		return console(ctx, c.Options, c.args)
@@ -186,17 +195,12 @@ func Run(ctx context.Context, args []string) (code int, failure error) {
 			return 64, nil
 		}
 	}
-	// Configuration is validated before the normal diagnostic formatting
-	// is initialized in the original CLI.
+	// The configuration shell prints its own diagnostics. Set the exit
+	// status before the debug handler reports it.
 	defer func() {
 		var exit config.ShellError
-		var missing config.MissingConfig
-		switch {
-		case errors.As(failure, &exit):
+		if errors.As(failure, &exit) {
 			code, failure = exit.ExitCode(), nil
-		case errors.As(failure, &missing):
-			fmt.Fprintf(os.Stderr, "=>> \x1b[0;0mError:\x1b[0;0m /usr/local/share/poudriere/%s.sh:include_poudriere_confs:71:%s\x1b[0;0m\n", c.command, missing)
-			code, failure = 1, nil
 		}
 	}()
 	for _, setting := range c.Defaults {
@@ -248,16 +252,15 @@ func Run(ctx context.Context, args []string) (code int, failure error) {
 var helpFiles embed.FS
 
 func optionError(err error) bool {
-	return err != nil && (strings.HasPrefix(err.Error(), "Illegal option -") || strings.HasPrefix(err.Error(), "No arg for -"))
+	var e flagError
+	return errors.As(err, &e)
 }
 
-func usageError(kind string, err error) (int, error) {
-	if optionError(err) && (kind == "jail" || kind == "image") {
-		fmt.Println("Unknown flag '?'")
-	}
+func usageError(cmd string, err error) (int, error) {
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintf(os.Stderr, "Error: %s: %v\n", cmd, err)
 	}
+	kind, _, _ := strings.Cut(cmd, " ")
 	b, _ := helpFiles.ReadFile("help/" + kind + ".txt")
 	fmt.Print(string(b))
 	return 64, nil
@@ -282,42 +285,32 @@ func parseFlags(args []string, spec string) (flags, []string, error) {
 type terminal config.Colors
 
 func (ui terminal) notice(prefix, color, label, message string, dry bool) {
-	prefix = color + prefix + " " + ui.Reset
+	if prefix != "" {
+		prefix = color + prefix + " " + ui.Reset
+	}
 	if dry {
 		prefix += color + ui.Dry + "[Dry Run]" + ui.Reset + " " + ui.Reset
 	}
 	fmt.Fprintf(os.Stderr, "%s%s%s:%s %s%s\n", prefix, color, label, ui.Reset, message, ui.Reset)
 }
 
-// Preserve the diagnostic identifiers printed by the reference CLI.
-func (ui terminal) diagnostic(status int, cmd, location, message string, dry bool) (int, error) {
-	prefix := "[00:00:00]"
-	if cmd == "queue" {
-		prefix = "=>>"
-	}
-	ui.notice(prefix, ui.Error, "Error", fmt.Sprintf("/usr/local/share/poudriere/%s.sh:%s:%s", cmd, location, message), dry)
+func (ui terminal) diagnostic(status int, cmd, message string, dry bool) (int, error) {
+	ui.notice("", ui.Error, "Error", cmd+": "+message, dry)
 	return status, nil
 }
 
 func (ui terminal) requireJail(cmd string, dry bool) (int, error) {
-	line := map[string]string{"bulk": "233", "testport": "182", "pkgclean": "150", "repo": "86", "audit": "71"}
-	return ui.diagnostic(1, cmd, line[cmd], "Don't know on which jail to run please specify -j", dry)
+	return ui.diagnostic(1, cmd, "specify a jail with -j", dry)
 }
 
 func (ui terminal) missingJail(cmd, name string) (int, error) {
 	return ui.missingJailAt(cmd, name, false)
 }
 func (ui terminal) missingJailAt(cmd, name string, dry bool) (int, error) {
-	line := map[string]string{"bulk": "149", "testport": "109", "repo": "53", "audit": "52", "options": "95", "foreachport": "64", "pkgclean": "86"}
-	return ui.diagnostic(1, cmd, line[cmd], "No such jail: "+name, dry)
+	return ui.diagnostic(1, cmd, "no such jail: "+name, dry)
 }
 func (ui terminal) missingTree(cmd, name string, dry bool) (int, error) {
-	line := map[string]string{"bulk": "178", "testport": "142", "repo": "68", "pkgclean": "117", "foreachport": "83", "options": "111"}
-	sep := ": "
-	if cmd == "bulk" || cmd == "testport" {
-		sep = " "
-	}
-	return ui.diagnostic(2, cmd, line[cmd], "No such ports tree"+sep+name, dry)
+	return ui.diagnostic(2, cmd, "no such ports tree: "+name, dry)
 }
 
 func absent(dir string, kind, name string) bool {

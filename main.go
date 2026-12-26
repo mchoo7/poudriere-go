@@ -33,7 +33,7 @@ func main() {
 	}
 	stop()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "poudriere:", err)
+		fmt.Fprintln(os.Stderr, "Error:", err)
 	}
 	os.Exit(code)
 }

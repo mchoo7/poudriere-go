@@ -84,6 +84,10 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 	if action == 0 {
 		return usageError(kind, nil)
 	}
+	op := kind + " " + map[byte]string{
+		'c': "create", 'd': "delete", 'l': "list", 'u': "update",
+		'i': "info", 's': "start", 'k': "stop", 'r': "rename",
+	}[action]
 	name := cmp.Or(f.get('p'), "default")
 	reg := "ports"
 	if jail {
@@ -92,10 +96,10 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 		o.Jail = name
 	}
 	if action != 'l' && jail && name == "" {
-		return usageError(kind, errors.New("Missing: JAILNAME"))
+		return usageError(op, errors.New("specify a jail with -j"))
 	}
 	if action != 'l' && !validName(name) {
-		return usageError(kind, errors.New("missing or invalid name"))
+		return usageError(op, errors.New("missing or invalid name"))
 	}
 	if jail {
 		o.Tree = f.get('p')
@@ -120,7 +124,7 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 		masterMount(c, o.Master(), false)
 	}
 	if action == 's' && jail && absent(c.Registry, "ports", o.Tree) {
-		return terminal(c.Colors).diagnostic(2, kind, "1679", "No such ports tree "+o.Tree, false)
+		return terminal(c.Colors).missingTree(op, o.Tree, false)
 	}
 	remote := action != 'i' && unprivileged
 	if remote && jail && action != 'c' && action != 'u' {
@@ -147,7 +151,7 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 		if action == 's' && runtime.GOOS == "freebsd" {
 			startup, e := sharedStartup(c.SharedLockDir, master)
 			if errors.Is(e, syscall.EWOULDBLOCK) {
-				return terminal(c.Colors).diagnostic(1, kind, "jail_start:167", "jail already running: "+master, false)
+				return terminal(c.Colors).diagnostic(1, op, "jail already running: "+master, false)
 			}
 			if e != nil {
 				return 1, e
@@ -161,7 +165,7 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 		}
 		guard, e := lockMaster(c.Data, master)
 		if errors.Is(e, syscall.EWOULDBLOCK) {
-			return terminal(c.Colors).diagnostic(1, kind, "jail_start:167", "jail already running: "+master, false)
+			return terminal(c.Colors).diagnostic(1, op, "jail already running: "+master, false)
 		}
 		if e != nil {
 			return 1, e
@@ -173,7 +177,7 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 				return 1, e
 			}
 			if active && action == 's' {
-				return terminal(c.Colors).diagnostic(1, kind, "jail_start:167", "jail already running: "+master, false)
+				return terminal(c.Colors).diagnostic(1, op, "jail already running: "+master, false)
 			}
 			if !active && action == 'k' {
 				fmt.Printf("[00:00:00] Jail %s not running, but cleaning up anyway\n", master)
@@ -192,16 +196,16 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 	if action == 'c' {
 		method := f.get('m')
 		if jail && f.get('v') == "" && method != "null" && !strings.HasPrefix(method, "src=") && !strings.HasPrefix(method, "git") {
-			return usageError(kind, errors.New("Missing: VERSION"))
+			return usageError(op, errors.New("specify a version with -v"))
 		}
 		if !os.IsNotExist(err) {
 			if jail {
-				return terminal(c.Colors).diagnostic(2, "jail", "1646", "The jail "+name+" already exists", false)
+				return terminal(c.Colors).diagnostic(2, op, "jail already exists: "+name, false)
 			}
-			return terminal(c.Colors).diagnostic(2, "ports", "229", "The ports tree, "+name+", already exists", false)
+			return terminal(c.Colors).diagnostic(2, op, "ports tree already exists: "+name, false)
 		}
 		if missingRoot {
-			return terminal(c.Colors).diagnostic(64, "jail", "create_jail:12", "Must set -M to path of jail to use", false)
+			return terminal(c.Colors).diagnostic(64, op, "-m null requires -M to specify the existing jail root", false)
 		}
 		if remote {
 			return forward(ctx, c, kind, args, false)
@@ -211,12 +215,11 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 	if err != nil || !st.IsDir() {
 		if os.IsNotExist(err) {
 			if !jail {
-				loc := map[byte]string{'d': "332", 'u': "366"}
-				return terminal(c.Colors).diagnostic(2, "ports", loc[action], "No such ports tree "+name, false)
+				return terminal(c.Colors).missingTree(op, name, false)
 			}
 			switch action {
 			case 's':
-				return terminal(c.Colors).diagnostic(1, "jail", "jail_start:24", "Missing arch metadata for jail", false)
+				return terminal(c.Colors).diagnostic(1, op, "missing architecture metadata for jail "+name, false)
 			case 'd':
 				terminal(c.Colors).notice("[00:00:00]", c.Colors.Warn, "Warning", "Jail does not exist. Proceeding with cleanup.", false)
 				if len(f['C']) > 0 {
@@ -230,8 +233,7 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 				fmt.Printf("[00:00:00] Removing %s jail... done\n", name)
 				return 0, nil
 			case 'i', 'u', 'r':
-				loc := map[byte]string{'i': "info_jail:9", 'u': "1706", 'r': "rename_jail:4"}
-				return terminal(c.Colors).diagnostic(1, "jail", loc[action], "No such jail: "+name, false)
+				return terminal(c.Colors).missingJail(op, name)
 			}
 		}
 		return 1, fmt.Errorf("no such %s: %s", kind, name)
@@ -252,11 +254,8 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 		return result(freebsd.ManualJail(ctx, c, o, action == 's', b.jailHooks(ctx, c)))
 	}
 	busy := func() (int, error) {
-		if jail && action == 'u' {
-			return terminal(c.Colors).diagnostic(1, kind, "1709", "Unable to update jail "+name+": it is running", false)
-		}
-		if jail && action == 'd' {
-			return terminal(c.Colors).diagnostic(1, kind, "delete_jail:8", "Unable to delete jail "+name+": it is running", false)
+		if jail && (action == 'u' || action == 'd') {
+			return terminal(c.Colors).diagnostic(1, op, "jail is running: "+name, false)
 		}
 		return 1, fmt.Errorf("%s is in use", name)
 	}
@@ -388,15 +387,15 @@ func createTree(ctx context.Context, c config.Settings, f flags, base, name stri
 		}
 	}
 	if jail && (!validBranch(version) || !validName(arch)) {
-		return usageError("jail", errors.New("specify a valid -v version and architecture"))
+		return usageError("jail create", errors.New("specify a valid -v version and architecture"))
 	}
 	mnt := f.get('M')
 	if method == "null" && !jail {
 		if mnt == "/" {
-			return terminal(c.Colors).diagnostic(1, "ports", "245", "Cannot use / for -M", false)
+			return terminal(c.Colors).diagnostic(1, "ports create", "cannot use / for -M", false)
 		}
 		if f.has('F') {
-			return terminal(c.Colors).diagnostic(1, "ports", "247", "Cannot use -F with -m null", false)
+			return terminal(c.Colors).diagnostic(1, "ports create", "cannot use -F with -m null", false)
 		}
 	}
 	if mnt == "" {

@@ -42,24 +42,18 @@ msg_error() { _pd_notice "${COLOR_ERROR-}" Error "$@"; }
 msg_verbose() { if [ "${VERBOSE:-0}" -gt 0 ]; then msg "$@"; fi; }
 msg_debug() { if [ "${VERBOSE:-0}" -gt 1 ]; then _pd_notice "${COLOR_DEBUG-}" Debug "$@"; fi; }
 _pd_error() {
-    local _pd_rc=$1 _pd_where=$2
-    shift 2
+    local _pd_rc=$1 _pd_command=${0##*/}
+    shift
     CRASHED=1 ERROR_VERBOSE=0
-    msg_error "$0:$_pd_where:$*"
+    printf '%sError:%s %s: %s\n' "${COLOR_ERROR-}" "${COLOR_RESET-}" "${_pd_command%.sh}" "$*" >&2
     exit "$_pd_rc"
 }
 err() {
-    if [ "$#" -lt 2 ]; then
-        CRASHED=1 ERROR_VERBOSE=0
-        msg_error "err expects 3 arguments: exit_number \"message\": actual: '$(($# + 1))': $0:1${*:+ $*}"
-        exit 70
-    fi
-    local _pd_status=$1
-    shift
-    _pd_error "$_pd_status" 1 "$@"
+    [ "$#" -ge 2 ] || _pd_error 70 "err requires an exit status and a message"
+    _pd_error "$@"
 }
 have_hook() {
-    [ "$#" = 1 ] || _pd_error 70 eargs:117 "have_hook: 1 argument expected:
+    [ "$#" = 1 ] || _pd_error 70 "have_hook: 1 argument expected:
 	Expected: have_hook hookname"
     local _pd_dir
     for _pd_dir in "${HOOKDIR:?}" "$HOOKDIR"/plugins/*; do

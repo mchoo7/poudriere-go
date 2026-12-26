@@ -51,9 +51,9 @@ func TestGetopts(t *testing.T) {
 	for _, test := range []struct {
 		args    string
 		message string
-	}{{"-Z", "Illegal option -Z"}, {"-As", "No arg for -s option"}, {"-ve", "No arg for -e option"}} {
+	}{{"-Z", "unknown option -Z"}, {"-As", "option -s requires an argument"}, {"-ve", "option -e requires an argument"}} {
 		_, err := parse([]string{test.args})
-		if err == nil || err.Error() != test.message {
+		if !optionError(err) || err.Error() != test.message {
 			t.Error(test, err)
 		}
 	}

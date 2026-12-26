@@ -54,11 +54,12 @@ func foreach(ctx context.Context, o config.Options, args []string) (int, error) 
 	if err != nil {
 		return 1, err
 	}
+	b.ui = terminal(c.Colors)
 	if absent(c.Registry, "jails", o.Jail) {
-		return terminal(c.Colors).missingJail("foreachport", o.Jail)
+		return b.ui.missingJail("foreachport", o.Jail)
 	}
 	if f.has('p') && absent(c.Registry, "ports", o.Tree) {
-		return terminal(c.Colors).missingTree("foreachport", o.Tree, false)
+		return b.ui.missingTree("foreachport", o.Tree, false)
 	}
 	if len(rest) == 0 {
 		return usageError("foreachport", nil)
@@ -80,8 +81,7 @@ func foreach(ctx context.Context, o config.Options, args []string) (int, error) 
 				// mapfile_read_loop reports a missing file and continues
 				// with the following lists.
 				if os.IsNotExist(err) {
-					absolute, _ := filepath.Abs(path)
-					fmt.Fprintf(os.Stderr, "Error: (%d) /usr/local/share/poudriere/foreachport.sh:157:listed_ports:9558:_listed_ports:9625: fopen: %s: No such file or directory\n", os.Getpid(), absolute)
+					b.ui.notice("", b.ui.Error, "Error", "foreachport: "+err.Error(), false)
 					continue
 				}
 				return 1, err
@@ -92,8 +92,7 @@ func foreach(ctx context.Context, o config.Options, args []string) (int, error) 
 	}
 	script, err := os.ReadFile(rest[0])
 	if err != nil {
-		path, _ := filepath.Abs(rest[0])
-		return usageError("foreachport", fmt.Errorf("[00:00:00] Error: %s must be a readable file to run per port.", path))
+		return usageError("foreachport", fmt.Errorf("cannot read port script: %w", err))
 	}
 	pool, err := freebsd.RegisteredPool(o, c, 1)
 	if err != nil {
@@ -103,7 +102,6 @@ func foreach(ctx context.Context, o config.Options, args []string) (int, error) 
 	if err = pool.Trees(c.Registry, nil); err != nil {
 		return 1, err
 	}
-	b.ui = terminal(c.Colors)
 	warn := func(text string) {
 		b.ui.notice("["+build.Duration(int(time.Since(b.started).Seconds()))+"]", b.ui.Warn, "Warning", text, false)
 	}
@@ -118,9 +116,9 @@ func foreach(ctx context.Context, o config.Options, args []string) (int, error) 
 	var failed *freebsd.PortScriptError
 	if errors.As(err, &failed) && ctx.Err() == nil {
 		if failed.Missing != "" {
-			b.ui.notice("["+build.Duration(int(time.Since(b.started).Seconds()))+"]", b.ui.Error, "Error", "Nonexistent origin listed: "+b.ui.Port+failed.Missing+b.ui.Reset, false)
+			b.ui.notice("", b.ui.Error, "Error", "foreachport: nonexistent origin: "+b.ui.Port+failed.Missing+b.ui.Reset, false)
 		}
-		return b.ui.diagnostic(1, "foreachport", "168", "Fatal errors encountered processing ports", false)
+		return b.ui.diagnostic(1, "foreachport", "failed to process ports", false)
 	}
 	return result(err)
 }
@@ -143,15 +141,15 @@ func imageCommand(ctx context.Context, o config.Options, args []string) (code in
 		return 1, err
 	}
 	for _, input := range []struct {
-		flag              byte
-		location, message string
-		dir               bool
+		flag    byte
+		message string
+		dir     bool
 	}{
-		{'c', "312", "No such extract directory: ", true},
-		{'f', "323", "No such package list: ", false},
-		{'m', "338", "No such miniroot overlay directory: ", true},
-		{'P', "359", "No such package list: ", false},
-		{'X', "394", "No such exclude list ", false},
+		{'c', "no such extract directory: ", true},
+		{'f', "no such package list: ", false},
+		{'m', "no such miniroot overlay directory: ", true},
+		{'P', "no such package list: ", false},
+		{'X', "no such exclude list: ", false},
 	} {
 		if !f.has(input.flag) || input.flag == 'f' && f.get(input.flag) == "-" {
 			continue
@@ -162,7 +160,7 @@ func imageCommand(ctx context.Context, o config.Options, args []string) (code in
 		}
 		info, e := os.Stat(path)
 		if e != nil || input.dir && !info.IsDir() {
-			return terminal(c.Colors).diagnostic(1, "image", input.location, input.message+path, false)
+			return terminal(c.Colors).diagnostic(1, "image", input.message+path, false)
 		}
 		if input.dir || input.flag == 'X' {
 			if path, e = filepath.EvalSymlinks(path); e != nil {
@@ -174,9 +172,9 @@ func imageCommand(ctx context.Context, o config.Options, args []string) (code in
 	switch kind {
 	case "iso", "hybridiso", "iso+mfs", "iso+zmfs", "usb", "usb+mfs", "usb+zmfs", "rawdisk", "zrawdisk", "tar", "firmware", "rawfirmware", "dump", "zsnapshot", "zfs", "zfs+gpt", "zfs+raw", "zfs+send", "zfs+send+full", "zfs+send+be", "zfs+send+full+be":
 	case "":
-		return terminal(c.Colors).diagnostic(1, "image", "433", "Missing -t option", false)
+		return terminal(c.Colors).diagnostic(1, "image", "specify an image type with -t", false)
 	default:
-		return terminal(c.Colors).diagnostic(1, "image", "380", "invalid mediatype: "+kind, false)
+		return terminal(c.Colors).diagnostic(1, "image", "invalid media type: "+kind, false)
 	}
 	if f.has('S') && !validName(f.get('S')) || f.has('i') && !f.has('S') {
 		return 1, errors.New("invalid or missing snapshot name (-S)")
@@ -185,7 +183,7 @@ func imageCommand(ctx context.Context, o config.Options, args []string) (code in
 		return 69, errors.New("image creation requires FreeBSD")
 	}
 	if absent(c.Registry, "jails", o.Jail) {
-		return terminal(c.Colors).diagnostic(1, "image", "440", "The jail "+o.Jail+" does not exist", false)
+		return terminal(c.Colors).missingJail("image", o.Jail)
 	}
 	pin, err := freebsd.PinRegistration(filepath.Join(c.Registry, "jails", o.Jail))
 	if err != nil {

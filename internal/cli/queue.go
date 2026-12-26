@@ -42,7 +42,7 @@ func forward(ctx context.Context, cfg config.Settings, cmd string, args []string
 	}
 	err = exchange(ctx, cfg.QueueSocket, string(payload), os.Stdout)
 	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
-		return terminal(cfg.Colors).diagnostic(1, cmd, "maybe_run_queued:12", "This command requires root or poudriered running", dry)
+		return terminal(cfg.Colors).diagnostic(1, cmd, "run as root or start poudriered", dry)
 	}
 	return result(err)
 }
@@ -68,7 +68,7 @@ func queue(ctx context.Context, o config.Options, args []string) (int, error) {
 	case "reload", "status", "quit", "list":
 		request = "operation = " + args[0] + ";"
 	default:
-		return terminal(cfg.Colors).diagnostic(1, "queue", "48", args[0]+" command cannot be queued", false)
+		return terminal(cfg.Colors).diagnostic(1, "queue", "cannot queue command: "+args[0], false)
 	}
 	return result(exchange(ctx, cfg.QueueSocket, request, os.Stdout))
 }

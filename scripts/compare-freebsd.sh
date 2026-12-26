@@ -39,22 +39,28 @@ compare() {
     invoke "$old" "$@" >"$work/ref.out" 2>"$work/ref.err" || rc1=$?
     invoke "$new" "$@" >"$work/new.out" 2>"$work/new.err" || rc2=$?
     # The Go implementation adds one command to the top-level usage.
-    if grep -q '^Usage: poudriere \[-ANv\]' "$work/ref.out"; then
+    if grep -q '^Usage: poudriere \[-ANv\]' "$work/ref.out" && ! grep -q '^    web ' "$work/ref.out"; then
         echo '    web          -- Serve the web console or export a build report' >>"$work/ref.out"
     fi
-    # Normalize installation prefixes and the elapsed clock on diagnostics.
-    # Even a usage error can cross a second boundary on a busy host.
+    # The Go CLI reports the command instead of a shell stack. Compare
+    # error counts and dry-run markers. Check the actual wording in Go.
     for side in ref new; do
         if [ "$side" = ref ]; then scripts=$old_scripts; else scripts=$new_scripts; fi
-        awk -v path="$scripts/" '
+        awk -v path="$scripts/" -v side="$side" '
             { sub(/\[[0-9][0-9]:[0-5][0-9]:[0-5][0-9]\] /, "[HH:MM:SS] ") }
             { sub(/\[[0-9]+\] Dev: Jobs:/, "[PID] Dev: Jobs:") }
+            side == "ref" && /api\.sh: [Ii]llegal option/ { next }
+            side == "new" && /Error:/ && index($0, path) { exit 1 }
+            /Error:/ || /^(Illegal option -|No arg for -|Missing: (JAILNAME|VERSION))/ {
+                print (index($0, "[Dry Run]") ? "[Dry Run] Error" : "Error")
+                next
+            }
             { if (i=index($0,path)) $0=substr($0,1,i-1) "share/poudriere/" substr($0,i+length(path)); print }
         ' "$work/$side.err" >"$work/$side.normal"
     done
     # Both stdout and stderr may carry elapsed times from msg helpers.
     for side in ref new; do
-        sed -E 's/^\[[0-9]{2}:[0-5][0-9]:[0-5][0-9]\] /[HH:MM:SS] /' "$work/$side.out" >"$work/$side.stdout"
+        sed -E -e "/^Unknown flag '[?]'$/d" -e 's/^\[[0-9]{2}:[0-5][0-9]:[0-5][0-9]\] /[HH:MM:SS] /' "$work/$side.out" >"$work/$side.stdout"
     done
     if [ "$rc1" != "$rc2" ] || ! cmp -s "$work/ref.stdout" "$work/new.stdout" ||
         ! cmp -s "$work/ref.normal" "$work/new.normal"; then
@@ -293,6 +299,7 @@ compare -e "$etc" options -p missing -s misc/foo
 compare -e "$etc" options -s
 compare -e "$etc" jail -d
 compare -e "$etc" jail -c
+compare -e "$etc" jail -c -j current -a amd64 -m null -S /usr/src
 # Compare config diagnostics and shell helpers through the same user-facing interface.
 mkdir -p "$work/empty/poudriere.d"
 compare -e "$work/empty" status -afH

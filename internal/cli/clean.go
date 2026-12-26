@@ -58,30 +58,30 @@ func clean(ctx context.Context, o config.Options, kind string, args []string) (i
 			return terminal(c.Colors).missingTree(kind, o.Tree, false)
 		}
 		if !f.has('a') && !f.has('A') && !f.has('f') && len(rest) == 0 {
-			return terminal(c.Colors).diagnostic(64, kind, "read_packages_from_params:5", "No packages specified", false)
+			return terminal(c.Colors).diagnostic(64, kind, "no packages specified", false)
 		}
 	}
 	if kind == "distclean" {
 		for _, tree := range f['p'] {
 			if !validName(tree) || absent(c.Registry, "ports", tree) {
-				return terminal(c.Colors).diagnostic(1, kind, "79", "No such ports tree: "+tree, false)
+				return terminal(c.Colors).diagnostic(1, kind, "no such ports tree: "+tree, false)
 			}
 		}
 		if c.Distfiles == "no" {
-			return terminal(c.Colors).diagnostic(64, kind, "134", "DISTFILES_CACHE is 'no'. No cache is used.", false)
+			return terminal(c.Colors).diagnostic(64, kind, "distfile caching is disabled (DISTFILES_CACHE=no)", false)
 		}
 		if st, err := os.Stat(c.Distfiles); err != nil || !st.IsDir() {
-			return terminal(c.Colors).diagnostic(1, kind, "139", "The DISTFILES_CACHE directory does not exist (cf. poudriere.conf)", false)
+			return terminal(c.Colors).diagnostic(1, kind, "invalid DISTFILES_CACHE directory: "+c.Distfiles, false)
 		}
 		if f.has('a') {
 			if len(rest) > 0 {
-				return terminal(c.Colors).diagnostic(64, kind, "read_packages_from_params:14", "command line arguments and -a cannot be used at the same time", false)
+				return terminal(c.Colors).diagnostic(64, kind, "cannot combine -a with port arguments", false)
 			}
 			delete(f, 'f')
 		} else if f.has('f') && len(rest) > 0 {
-			return terminal(c.Colors).diagnostic(64, kind, "read_packages_from_params:16", "command line arguments and list of ports cannot be used at the same time", false)
+			return terminal(c.Colors).diagnostic(64, kind, "cannot combine -f with port arguments", false)
 		} else if !f.has('f') && len(rest) == 0 {
-			return terminal(c.Colors).diagnostic(64, kind, "read_packages_from_params:5", "No packages specified", false)
+			return terminal(c.Colors).diagnostic(64, kind, "no packages specified", false)
 		}
 	}
 	if kind == "logclean" {
@@ -103,7 +103,7 @@ func clean(ctx context.Context, o config.Options, kind string, args []string) (i
 	}
 	for _, path := range f['f'] {
 		if e = b.list(path); e != nil {
-			return terminal(c.Colors).diagnostic(64, kind, "read_packages_from_params:9", "No such list of packages: "+path, false)
+			return terminal(c.Colors).diagnostic(64, kind, "no such list of packages: "+path, false)
 		}
 	}
 	b.Origins = append(b.Origins, rest...)

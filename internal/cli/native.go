@@ -29,7 +29,7 @@ type buildOptions struct {
 	mount                                string
 	buildHook                            bool
 	dryJail, dryTree                     bool
-	inputLocation                        string
+	inputKind                            string
 	named                                bool
 	branch                               string
 	interactive                          int
@@ -171,9 +171,9 @@ func parseBuild(o config.Options, cmd string, args []string) (buildOptions, erro
 		return b, err
 	}
 	if b.Jail == "" {
-		b.inputLocation = "jail"
+		b.inputKind = "jail"
 		if cmd == "testport" && len(b.Origins) == 0 && len(rest) != 1 {
-			b.inputLocation = "usage"
+			b.inputKind = "usage"
 		}
 		return b, errors.New("missing -j")
 	}
@@ -181,24 +181,24 @@ func parseBuild(o config.Options, cmd string, args []string) (buildOptions, erro
 		return b, errors.New("specify -j and valid jail, tree, set and build names")
 	}
 	if jobError != nil {
-		b.inputLocation = "jobs"
+		b.inputKind = "jobs"
 		return b, jobError
 	}
 	if b.All && (len(rest) > 0 || len(lists) > 0) || len(rest) > 0 && len(lists) > 0 {
 		if len(rest) > 0 {
 			if b.All {
-				b.inputLocation = "read_packages_from_params:14"
-				return b, errors.New("command line arguments and -a cannot be used at the same time")
+				b.inputKind = "packages"
+				return b, errors.New("cannot combine -a with port arguments")
 			}
-			b.inputLocation = "read_packages_from_params:16"
-			return b, errors.New("command line arguments and list of ports cannot be used at the same time")
+			b.inputKind = "packages"
+			return b, errors.New("cannot combine -f with port arguments")
 		}
 		return b, errors.New("specify only one of -a, -f or port arguments")
 	}
 	for _, path := range lists {
 		if err := b.list(path); err != nil {
-			b.inputLocation = "read_packages_from_params:9"
-			return b, fmt.Errorf("No such list of packages: %s", path)
+			b.inputKind = "packages"
+			return b, fmt.Errorf("no such list of packages: %s", path)
 		}
 	}
 	if cmd != "testport" || len(b.Origins) == 0 {
@@ -221,10 +221,10 @@ func parseBuild(o config.Options, cmd string, args []string) (buildOptions, erro
 	}
 	if cmd == "repo" && len(rest) > 0 || cmd == "testport" && len(b.Origins) != 1 || cmd == "bulk" && !b.All && len(b.Origins) == 0 {
 		if cmd == "bulk" {
-			b.inputLocation = "read_packages_from_params:5"
-			return b, errors.New("No packages specified")
+			b.inputKind = "packages"
+			return b, errors.New("no packages specified")
 		}
-		b.inputLocation = "usage"
+		b.inputKind = "usage"
 		return b, fmt.Errorf("invalid number of ports for %s", cmd)
 	}
 	return b, nil
@@ -235,7 +235,7 @@ func native(ctx context.Context, o config.Options, cmd string, args, names []str
 	if optionError(err) {
 		return usageError(cmd, err)
 	}
-	if err != nil && b.inputLocation == "" {
+	if err != nil && b.inputKind == "" {
 		return 64, err
 	}
 	inputError := err
@@ -246,7 +246,7 @@ func native(ctx context.Context, o config.Options, cmd string, args, names []str
 	b.ui = terminal(cfg.Colors)
 	auto := len(names) == 1 && names[0] == "auto"
 	if b.Jail == "" {
-		if b.inputLocation == "usage" {
+		if b.inputKind == "usage" {
 			return usageError(cmd, nil)
 		}
 		return b.ui.requireJail(cmd, b.dry)
@@ -260,11 +260,7 @@ func native(ctx context.Context, o config.Options, cmd string, args, names []str
 		}
 	}
 	if b.dry && cfg.FlatRepo {
-		loc := "167"
-		if cmd == "testport" {
-			loc = "104"
-		}
-		return b.ui.diagnostic(1, cmd, loc, "ATOMIC_PACKAGE_REPOSITORY required for dry-run support", false)
+		return b.ui.diagnostic(1, cmd, "dry runs require ATOMIC_PACKAGE_REPOSITORY=yes", false)
 	}
 	if auto && cmd == "repo" {
 		b.mount = masterMount(cfg, b.Master(), b.dry)
@@ -284,24 +280,24 @@ func native(ctx context.Context, o config.Options, cmd string, args, names []str
 		b.mount = masterMount(cfg, b.Master(), b.dry)
 	}
 	if inputError != nil {
-		if b.inputLocation == "jobs" {
+		if b.inputKind == "jobs" {
 			return 64, inputError
 		}
-		if b.inputLocation == "usage" {
+		if b.inputKind == "usage" {
 			return usageError(cmd, nil)
 		}
-		return b.ui.diagnostic(64, cmd, b.inputLocation, inputError.Error(), b.dry)
+		return b.ui.diagnostic(64, cmd, inputError.Error(), b.dry)
 	}
 	if cmd == "testport" {
 		// testport requires a single flavor, including in dry-run mode.
 		// Reject invalid selections before creating any build state.
 		spec, _, _ := strings.Cut(b.Origins[0], "~")
-		const multiple = "Cannot testport on multiple flavors, use 'bulk -t' instead."
+		const multiple = "use 'bulk -t' to test multiple flavors"
 		if strings.HasSuffix(spec, "@all") {
-			return b.ui.diagnostic(1, cmd, "216", multiple, b.dry)
+			return b.ui.diagnostic(1, cmd, multiple, b.dry)
 		}
 		if cfg.FlavorDefaultAll {
-			return b.ui.diagnostic(1, cmd, "221", "FLAVOR_DEFAULT_ALL is set. "+multiple, b.dry)
+			return b.ui.diagnostic(1, cmd, "FLAVOR_DEFAULT_ALL is set, "+multiple, b.dry)
 		}
 	}
 	if !b.named {
@@ -360,7 +356,7 @@ func native(ctx context.Context, o config.Options, cmd string, args, names []str
 	if auto {
 		guard, e := sharedStartup(cfg.SharedLockDir, b.Master())
 		if errors.Is(e, syscall.EWOULDBLOCK) {
-			return b.ui.diagnostic(1, cmd, "jail_start:167", "jail already running: "+b.Master(), b.dry)
+			return b.ui.diagnostic(1, cmd, "jail already running: "+b.Master(), b.dry)
 		}
 		if e != nil {
 			return 1, e
@@ -369,7 +365,7 @@ func native(ctx context.Context, o config.Options, cmd string, args, names []str
 		var finish func()
 		ctx, finish, err = coordinate(ctx, cfg.Data, b.Master())
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return b.ui.diagnostic(1, cmd, "jail_start:167", "jail already running: "+b.Master(), b.dry)
+			return b.ui.diagnostic(1, cmd, "jail already running: "+b.Master(), b.dry)
 		}
 		if err != nil {
 			return 1, err
@@ -381,7 +377,7 @@ func native(ctx context.Context, o config.Options, cmd string, args, names []str
 		if active, e := freebsd.MasterRunning(ctx, b.Master()); e != nil {
 			return 1, e
 		} else if active {
-			return b.ui.diagnostic(1, cmd, "jail_start:167", "jail already running: "+b.Master(), b.dry)
+			return b.ui.diagnostic(1, cmd, "jail already running: "+b.Master(), b.dry)
 		}
 	}
 	if !auto && b.interactive != 0 {

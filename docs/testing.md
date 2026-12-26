@@ -80,8 +80,14 @@ scripts/compare-freebsd.sh "$ref" "$bin"
 scripts/test-migration-freebsd.sh "$ref" "$bin" "$base" /path/to/freebsd-pkg-2.1.0_GH0.tar.gz
 ```
 
-The first script compares exit status, stdout and stderr. The migration
-test reuses a repository and registry created by the original executable.
+The first script compares exit status, stdout and stderr. Errors identify
+the command and, when applicable, the action (for example,
+`Error: jail create: -m null requires -M to specify the existing jail root`).
+The comparison checks error counts and dry-run markers. Scripts should
+use the exit status instead of matching the error text.
+
+The migration test reuses a repository and registry created by the
+original executable.
 It checks incremental plans, interrupted builds and console access to both
 implementations' logs.
 

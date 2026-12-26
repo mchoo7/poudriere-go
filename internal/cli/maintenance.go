@@ -210,19 +210,19 @@ func options(ctx context.Context, o config.Options, args []string) (int, error) 
 			}
 		}
 		if dialog == "" {
-			return terminal(c.Colors).diagnostic(1, "options", "170", "You must have ports-mgmt/dialog4ports or ports-mgmt/portconfig installed on the host to use this command.", false)
+			return terminal(c.Colors).diagnostic(1, "options", "install ports-mgmt/dialog4ports or ports-mgmt/portconfig on the host", false)
 		}
 	}
 	if len(lists)+len(rest) == 0 {
-		return terminal(c.Colors).diagnostic(64, "options", "read_packages_from_params:5", "No packages specified", false)
+		return terminal(c.Colors).diagnostic(64, "options", "no packages specified", false)
 	}
 	if len(lists) > 0 && len(rest) > 0 {
-		return terminal(c.Colors).diagnostic(64, "options", "read_packages_from_params:16", "command line arguments and list of ports cannot be used at the same time", false)
+		return terminal(c.Colors).diagnostic(64, "options", "cannot combine -f with port arguments", false)
 	}
 	b := buildOptions{}
 	for _, path := range lists {
 		if err := b.list(path); err != nil {
-			return terminal(c.Colors).diagnostic(64, "options", "read_packages_from_params:9", "No such list of packages: "+path, false)
+			return terminal(c.Colors).diagnostic(64, "options", "no such list of packages: "+path, false)
 		}
 	}
 	origins := append(b.Origins, rest...)

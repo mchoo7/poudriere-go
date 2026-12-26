@@ -55,7 +55,7 @@ fi
 // in the same shell as their inputs, including explicit empty overrides.
 const ShellDefaults = `
 _pd_error() {
-    printf '=>> \033[0;0mError:\033[0;0m %s:%s:%s\033[0;0m\n' "$0" "$2" "$3" >&2
+    printf 'Error: poudriere.conf: %s\n' "$2" >&2
     exit "$1"
 }
 _pd_warn() {
@@ -66,14 +66,14 @@ if [ "$0" != poudriere ]; then
         if ! lsvfs zfs >/dev/null 2>&1 || [ -z "$(zpool list -H -o name 2>/dev/null)" ]; then
             NO_ZFS=yes
         elif [ -z "${ZPOOL-}" ]; then
-            _pd_error 1 10919 "ZPOOL variable is not set"
+            _pd_error 1 "ZPOOL variable is not set"
         fi
     fi
-    [ -n "${BASEFS-}" ] || _pd_error 1 10925 "Please provide a BASEFS variable in your poudriere.conf"
+    [ -n "${BASEFS-}" ] || _pd_error 1 "set BASEFS to the base directory"
     if [ -z "${NO_ZFS-}" ]; then
-        zpool list "$ZPOOL" >/dev/null 2>&1 || _pd_error 1 10933 "No such zpool: $ZPOOL"
+        zpool list "$ZPOOL" >/dev/null 2>&1 || _pd_error 1 "no such zpool: $ZPOOL"
         : "${ZROOTFS=/poudriere}"
-        case "$ZROOTFS" in [!/]*) _pd_error 1 10942 "ZROOTFS should start with a /" ;; esac
+        case "$ZROOTFS" in [!/]*) _pd_error 1 "ZROOTFS should start with a /" ;; esac
         if [ -z "${POUDRIERE_DATA-}" ];then
             # Look up a pre-existing data dataset by its original property.
             POUDRIERE_DATA=$(zfs list -rHt filesystem -o poudriere:type,mountpoint "$ZPOOL$ZROOTFS" 2>/dev/null | awk -F '\t' '$1=="data" && !dir {dir=$2} END {print dir}') || :
@@ -86,7 +86,7 @@ if [ "$0" != poudriere ]; then
 fi
 : "${USE_TMPFS:=no}"
 if [ -n "${MFSSIZE-}" ] && [ "$USE_TMPFS" != no ]; then
-    _pd_error 64 10962 "You can't use both tmpfs and mdmfs"
+    _pd_error 64 "cannot combine USE_TMPFS and MFSSIZE"
 fi
 for _pd_opt in $USE_TMPFS; do
     case "$_pd_opt" in
@@ -97,7 +97,7 @@ for _pd_opt in $USE_TMPFS; do
         localbase) TMPFS_LOCALBASE=1 ;;
         image) TMPFS_IMAGE=1 ;;
         wrkdir) TMPFS_WRKDIR=1 ;;
-        *) _pd_error 1 10978 'Unknown value for USE_TMPFS can be a combination of wrkdir,data,all,yes,no,localbase' ;;
+        *) _pd_error 1 "invalid USE_TMPFS value: $_pd_opt (expected wrkdir, data, all, yes, no, localbase or image)" ;;
     esac
 done
 unset _pd_opt
@@ -107,19 +107,19 @@ if [ -n "${MUTABLE_BASE-}" ] && [ -z "${IMMUTABLE_BASE-}" ]; then
         no) IMMUTABLE_BASE=yes ;;
         yes) IMMUTABLE_BASE=no ;;
         schg|nullfs) IMMUTABLE_BASE=$MUTABLE_BASE ;;
-        *) _pd_error 1 10991 'Unknown value for MUTABLE_BASE' ;;
+        *) _pd_error 1 "invalid MUTABLE_BASE value: $MUTABLE_BASE" ;;
     esac
     _pd_warn "MUTABLE_BASE=$MUTABLE_BASE is deprecated. Change to IMMUTABLE_BASE=$IMMUTABLE_BASE"
 fi
 case "${IMMUTABLE_BASE-}" in
     yes) IMMUTABLE_BASE=schg ;;
     no|schg|nullfs|'') ;;
-    *) _pd_error 1 11003 'Unknown value for IMMUTABLE_BASE' ;;
+    *) _pd_error 1 "invalid IMMUTABLE_BASE value: $IMMUTABLE_BASE" ;;
 esac
 if [ "$0" != poudriere ]; then
     case "${WRKDIR_ARCHIVE_FORMAT-txz}" in
         tar|tgz|tbz|txz|tzst) ;;
-        *) _pd_error 1 11026 "invalid format for WRKDIR_ARCHIVE_FORMAT: $WRKDIR_ARCHIVE_FORMAT" ;;
+        *) _pd_error 1 "invalid format for WRKDIR_ARCHIVE_FORMAT: $WRKDIR_ARCHIVE_FORMAT" ;;
     esac
 fi
 : "${PORTBUILD_UID:=65532}" "${PORTBUILD_GID:=$PORTBUILD_UID}"
@@ -152,7 +152,7 @@ CCACHE_DIR_NON_ROOT_SAFE=yes
 CCACHE_GROUP=ccache
 CCACHE_GID=65531
 EOF
-        _pd_error 65 11179 'BUILD_AS_NON_ROOT + CCACHE_DIR manual action required.'
+        _pd_error 65 'BUILD_AS_NON_ROOT + CCACHE_DIR manual action required.'
     fi
     : "${BUILD_AS_NON_ROOT:=no}"
 fi
