@@ -129,7 +129,10 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 		}
 		return forward(ctx, c, kind, args, false)
 	}
-	if !remote && action != 'i' {
+	// An invalid import can only report an error. Check for a duplicate
+	// name as usual, without creating a registry just to lock it.
+	missingRoot := jail && action == 'c' && f.get('m') == "null" && f.get('M') == ""
+	if !remote && action != 'i' && !missingRoot {
 		if err = os.MkdirAll(base, 0755); err != nil {
 			return 1, err
 		}
@@ -196,6 +199,9 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 				return terminal(c.Colors).diagnostic(2, "jail", "1646", "The jail "+name+" already exists", false)
 			}
 			return terminal(c.Colors).diagnostic(2, "ports", "229", "The ports tree, "+name+", already exists", false)
+		}
+		if missingRoot {
+			return terminal(c.Colors).diagnostic(64, "jail", "create_jail:12", "Must set -M to path of jail to use", false)
 		}
 		if remote {
 			return forward(ctx, c, kind, args, false)
@@ -338,37 +344,7 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 	return usageError(kind, nil)
 }
 
-func removeManaged(ctx context.Context, path, dataset string) error {
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil || real != path || path == "/" {
-		return fmt.Errorf("refusing to remove %q", path)
-	}
-	if dataset != "" && dataset != "none" {
-		out, err := exec.CommandContext(ctx, "/sbin/zfs", "get", "-H", "-o", "value", "mountpoint", dataset).Output()
-		if err != nil || strings.TrimSpace(string(out)) != path {
-			return errors.New("dataset mountpoint changed")
-		}
-		return runTool(ctx, "/sbin/zfs", "destroy", dataset)
-	}
-	if runtime.GOOS == "freebsd" {
-		mounts, err := exec.CommandContext(ctx, "/sbin/mount", "-p").Output()
-		if err != nil {
-			return err
-		}
-		for line := range strings.Lines(string(mounts)) {
-			cols := strings.Fields(line)
-			if len(cols) > 1 && (cols[1] == path || strings.HasPrefix(cols[1], path+"/")) {
-				return errors.New("mounts remain in " + path)
-			}
-		}
-		if e := runTool(ctx, "/bin/chflags", "-R", "-P", "0", path); e != nil {
-			return e
-		}
-	}
-	return os.RemoveAll(path)
-}
-
-func createTree(ctx context.Context, c config.Settings, f flags, base, name string, jail bool) (int, error) {
+func createTree(ctx context.Context, c config.Settings, f flags, base, name string, jail bool) (code int, failure error) {
 	start := time.Now()
 	method, kind := "git+https", "ports"
 	if jail {
@@ -397,9 +373,6 @@ func createTree(ctx context.Context, c config.Settings, f flags, base, name stri
 	if jail && version == "" {
 		switch {
 		case method == "null":
-			if f.get('M') == "" {
-				return terminal(c.Colors).diagnostic(64, "jail", "create_jail:12", "Must set -M to path of jail to use", false)
-			}
 			data, e := os.ReadFile(filepath.Join(f.get('M'), "bin/freebsd-version"))
 			if e != nil {
 				return 1, e
@@ -484,26 +457,22 @@ func createTree(ctx context.Context, c config.Settings, f flags, base, name stri
 					return 1, err
 				}
 			}
-			if err = runTool(ctx, "/sbin/zfs", "create", "-o", "mountpoint="+mnt, dataset); err != nil {
-				return 1, err
-			}
 			meta["fs"] = dataset
-		} else {
-			if err = os.MkdirAll(filepath.Dir(mnt), 0755); err != nil {
-				return 1, err
-			}
-			if err = os.Mkdir(mnt, 0755); err != nil {
-				return 1, err
-			}
 		}
+		tree := managedTree{jail: jail}
 		committed := false
 		defer func() {
-			if !committed {
-				if e := removeManaged(context.WithoutCancel(ctx), mnt, dataset); e != nil {
-					fmt.Fprintln(os.Stderr, e)
+			if !committed && tree.dir != nil {
+				if e := tree.remove(context.WithoutCancel(ctx)); e != nil {
+					failure = errors.Join(failure, fmt.Errorf("cleaning up %s: %w", tree.path, e))
 				}
 			}
 		}()
+		if err = tree.create(ctx, mnt, meta["fs"]); err != nil {
+			return 1, err
+		}
+		mnt = tree.path
+		meta["mnt"] = mnt
 		meta["created_fs"] = "1"
 		meta["managed"] = mnt
 		if !f.has('F') {

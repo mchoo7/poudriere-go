@@ -57,11 +57,15 @@ bin="$prefix/bin/poudriere"
 base=/path/to/14.5-RELEASE/base.txz
 scripts/test-archive-freebsd.sh dist/poudriere.txz "$base"
 scripts/test-ports-freebsd.sh "$bin" "$base"
+scripts/test-sources-freebsd.sh "$bin"
 ```
 
 The archive test runs inside a clean FreeBSD base system. The ports test
 uses the bundled fixtures and can fetch pkg sources. To run it offline,
 pass a local `freebsd-pkg-2.1.0_GH0.tar.gz` as its third argument.
+The source test checks that a failed jail installation can be retried
+with the same name. Pass a scratch pool name as its second argument
+to repeat the rollback test on ZFS.
 
 ## Before switching installations
 

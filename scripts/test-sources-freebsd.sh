@@ -2,7 +2,7 @@
 # Test repository selection and source build targets without external services.
 set -eu
 [ "$(uname -s)" = FreeBSD ] && [ "$(id -u)" = 0 ] || exit 69
-[ "$#" = 1 ] || { echo "usage: $0 executable" >&2; exit 64; }
+[ "$#" = 1 ] || [ "$#" = 2 ] || { echo "usage: $0 executable [scratch-zpool]" >&2; exit 64; }
 bin=$(realpath "$1")
 work=$(mktemp -d /var/tmp/pd-sources.XXXXXXXX)
 echo "Using $work"
@@ -89,9 +89,47 @@ printf 'base.txz %s\n' "$(sha256 -q "$work/release/base.txz")" >"$work/release/M
 run jail -c -j archive -v 15.1-RELEASE -m "url=file://$work/release"
 cmp "$work/jails/archive/usr/bin/make" /usr/bin/make
 run jail -dy -j archive
+# Fail after installworld has left immutable files and nested mounts.
+# A retry must be able to use the same name, mountpoint and dataset.
+mkdir "$work/fail"
+ln -s "$work/jails" "$work/alias"
+cat >"$work/fail/Makefile" <<'MAKE'
+installworld:
+	@mkdir -p "${DESTDIR}/dev"
+	@touch "${DESTDIR}/partial"
+	@chflags schg "${DESTDIR}/partial"
+	@mount -t devfs devfs "${DESTDIR}/dev"
+	@mount -t fdescfs fdescfs "${DESTDIR}/dev/fd"
+	@echo rollback-fixture
+	@false
+MAKE
+for fs in none ${2:+"$2/${work##*/}"}; do
+    if run jail -c -j retry -f "$fs" -M "$work/alias/retry" -m "src=$work/fail" >"$work/error" 2>&1; then exit 1; fi
+    grep -q rollback-fixture "$work/error"
+    test ! -e "$work/jails/retry"
+    test ! -e "$etc/poudriere.d/jails/retry"
+    run jail -c -j retry -f "$fs" -M "$work/alias/retry" -v 15.1-RELEASE -m "tar=$work/release/base.txz"
+    run jail -dy -j retry
+    test ! -e "$work/jails/retry"
+done
+# Refuse to traverse or detach an unrelated mount, even with a space
+# in its path. Report both the install failure and the cleanup failure.
+cat >"$work/fail/Makefile" <<'MAKE'
+installworld:
+	@mkdir -p "${DESTDIR}/other mount"
+	@mount -t nullfs "${.CURDIR}" "${DESTDIR}/other mount"
+	@false
+MAKE
+if run jail -c -j protected -m "src=$work/fail" >"$work/error" 2>&1; then exit 1; fi
+grep -q 'make installworld:' "$work/error"
+grep -q 'unexpected nullfs mount at' "$work/error"
+test -f "$work/jails/protected/other mount/Makefile"
+umount "$work/jails/protected/other mount"
+test -f "$work/fail/Makefile"
 echo corrupt >>"$work/release/base.txz"
 if run jail -c -j invalid -v 15.1-RELEASE -m "url=file://$work/release"; then exit 1; fi
-[ ! -e "$work/jails/invalid" ] && [ ! -e "$etc/poudriere.d/jails/invalid" ]
+test ! -e "$work/jails/invalid"
+test ! -e "$etc/poudriere.d/jails/invalid"
 abi="FreeBSD:$(uname -r | cut -d. -f1):$(uname -p)"
 repo=$work/pkgbase/$abi/test
 mkdir -p "$repo"
