@@ -142,7 +142,7 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 	remote := action != 'i' && unprivileged
 	if remote && action == 'd' && !f.has('y') {
 		if !confirmDelete("Delete " + kind + " " + name + "?") {
-			return 0, nil
+			return 1, fmt.Errorf("deletion of %s %s cancelled", kind, name)
 		}
 		args = append([]string{"-y"}, args...)
 	}
@@ -252,7 +252,7 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 				terminal(c.Colors).notice("[00:00:00]", c.Colors.Warn, "Warning", "Jail does not exist. Proceeding with cleanup.", false)
 				if len(f['C']) > 0 {
 					if !f.has('y') && !confirmDelete("Delete jail "+name+"?") {
-						return 0, nil
+						return 1, fmt.Errorf("deletion of %s %s cancelled", kind, name)
 					}
 				}
 				if e := cleanJail(ctx, c, name, f['C']); e != nil {
@@ -322,7 +322,7 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 		return result(cleanJailData(ctx, c, name, []string{"cache"}, false))
 	case 'd':
 		if !f.has('y') && !confirmDelete("Delete "+kind+" "+name+"?") {
-			return 0, nil
+			return 1, fmt.Errorf("deletion of %s %s cancelled", kind, name)
 		}
 		if jail {
 			if e := cleanJail(ctx, c, name, f['C']); e != nil {

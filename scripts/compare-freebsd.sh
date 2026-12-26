@@ -304,6 +304,18 @@ mkdir -p "$work/src"
 compare -e "$etc" jail -c -j current -a amd64 -m null -S "$work/src"
 compare -e "$etc" pkgclean -n -j j -r misc/foo
 compare -e "$etc" pkgclean -n -j j -C -f "$work/no-such-list"
+# Exercise refusal on an actual tty and EOF on a non-interactive fd.
+if [ "$(id -u)" -eq 0 ]; then
+    for cli in "$old" "$new"; do
+        "$cli" -e "$etc" ports -c -p ttycheck -m null -M "$work/src" >/dev/null
+        rc=0
+        printf 'n\n' | script -eq /dev/null "$cli" -e "$etc" ports -d -p ttycheck >/dev/null || rc=$?
+        test "$rc" = 1
+        test -d "$etc/poudriere.d/ports/ttycheck"
+        "$cli" -e "$etc" ports -d -p ttycheck </dev/null >/dev/null
+        test ! -e "$etc/poudriere.d/ports/ttycheck"
+    done
+fi
 # Compare config diagnostics and shell helpers through the same user-facing interface.
 mkdir -p "$work/empty/poudriere.d"
 compare -e "$work/empty" status -afH
