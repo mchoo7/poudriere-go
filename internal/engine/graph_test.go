@@ -484,6 +484,15 @@ func TestTestportDependencyFailure(t *testing.T) {
 	if err != nil || count == 0 || published || tested.Load() {
 		t.Fatal(count, err, published, tested.Load())
 	}
+	store, err := build.Open(c.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	s, err := store.Summary("15amd64-default", c.Name)
+	if err != nil || s.Remaining() != 0 || s.Count("skipped") != 1 {
+		t.Fatal(s, err)
+	}
 }
 
 func TestTestportPublishesBeforeTesting(t *testing.T) {

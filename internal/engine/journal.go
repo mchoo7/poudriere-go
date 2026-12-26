@@ -663,7 +663,25 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 	count = j.counts["failed"] + j.counts["skipped"]
 	if c.Testport && count > 0 {
 		c.NoCommit = true
-		err = writeAtomic(r, build.NoCommitMarker, nil)
+		if err = writeAtomic(r, build.NoCommitMarker, nil); err != nil {
+			return
+		}
+		// The journal includes the test target even though the dependency
+		// scheduler does not. Close its queue entry with the blocking job.
+		for _, pkg := range g.order {
+			target := g.tasks[pkg]
+			if _, done := j.done[pkg]; done || !target.Test {
+				continue
+			}
+			for _, dep := range target.Deps {
+				if o := j.done[dep]; o.Result == "failed" || o.Result == "skipped" {
+					if err = j.commit(Outcome{Package: pkg, Result: "skipped", Detail: dep}, 0); err != nil {
+						return
+					}
+					break
+				}
+			}
+		}
 		return
 	}
 	if c.Finalize != nil && !(c.SkipCommitOnFailure && j.counts["failed"] > 0) {
