@@ -209,3 +209,21 @@ func TestImportedJailVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestImportedJailLoginConf(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
+	fixture(t, root, "world/usr/bin/make", "")
+	args := []string{"-cj", "imported", "-mnull", "-M", root + "/world", "-v", "14.5"}
+	o := config.Options{Etc: root}
+	if code, _ := manage(t.Context(), o, "jail", args, false); code != 1 {
+		t.Fatal(code)
+	}
+	fixture(t, root, "world/etc/login.conf", "")
+	if err := os.Remove(root + "/world/usr/bin/make"); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := manage(t.Context(), o, "jail", args, false); code != 0 || err != nil {
+		t.Fatal(code, err)
+	}
+}

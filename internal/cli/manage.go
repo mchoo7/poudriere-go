@@ -523,8 +523,8 @@ func createTree(ctx context.Context, c config.Settings, f flags, base, name stri
 	}
 	if method == "null" {
 		if jail {
-			if err = checkTree(mnt, true); err != nil {
-				return 1, err
+			if st, e := os.Stat(filepath.Join(mnt, "etc/login.conf")); e != nil || !st.Mode().IsRegular() {
+				return 1, fmt.Errorf("%s must be populated by installworld (missing etc/login.conf)", mnt)
 			}
 		} else if st, e := os.Stat(mnt); e != nil || !st.IsDir() {
 			return 1, errors.New("invalid ports tree")
