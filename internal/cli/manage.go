@@ -296,7 +296,11 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 		if !validName(f.get('r')) {
 			return 64, errors.New("invalid new name")
 		}
-		return result(os.Rename(dir, filepath.Join(base, f.get('r'))))
+		if err := os.Rename(dir, filepath.Join(base, f.get('r'))); err != nil {
+			return 1, err
+		}
+		terminal(c.Colors).notice("[00:00:00]", c.Colors.Warn, "Warning", "The packages, logs and filesystems have not been renamed.", false)
+		return result(cleanJailData(ctx, c, name, []string{"cache"}, false))
 	case 'd':
 		if !f.has('y') && !confirm("Delete "+kind+" "+name+"?") {
 			return 0, nil

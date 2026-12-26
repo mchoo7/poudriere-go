@@ -138,3 +138,21 @@ func TestRemoveStaleJailMounts(t *testing.T) {
 		}
 	}
 }
+
+func TestJailRenameInvalidatesCache(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
+	fixture(t, root, "poudriere.d/jails/oldjail/mnt", root+"/world")
+	fixture(t, root, "data/cache/oldjail-default/file", "stale")
+	fixture(t, root, "data/.m/oldjail-default/ref/file", "keep")
+	rc, err := manage(t.Context(), config.Options{Etc: root}, "jail", []string{"-j", "oldjail", "-r", "newjail"}, false)
+	if rc != 0 || err != nil {
+		t.Fatal(rc, err)
+	}
+	if _, err := os.Stat(root + "/data/cache/oldjail-default"); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if field(root, "data/.m/oldjail-default/ref/file") != "keep" {
+		t.Fatal("removed mount")
+	}
+}
