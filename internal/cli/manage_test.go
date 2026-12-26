@@ -227,3 +227,19 @@ func TestImportedJailLoginConf(t *testing.T) {
 		t.Fatal(code, err)
 	}
 }
+
+func TestSourceRegistration(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
+	fixture(t, root, "world/etc/login.conf", "")
+	src := root + "/src"
+	args := []string{"-cj", "j", "-mnull", "-M", root + "/world", "-v", "15.1", "-S", src}
+	o := config.Options{Etc: root}
+	if code, _ := manage(t.Context(), o, "jail", args, false); code == 0 {
+		t.Fatal("accepted missing source")
+	}
+	fixture(t, src, "Makefile", "")
+	if code, err := manage(t.Context(), o, "jail", args, false); code != 0 || err != nil || field(root, "poudriere.d/jails/j/srcpath") != src {
+		t.Fatal(code, err)
+	}
+}

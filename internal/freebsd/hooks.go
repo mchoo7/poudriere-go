@@ -48,6 +48,9 @@ func (p *Pool) WithReference(ctx context.Context, hooks JailHooks, run func() er
 				// Nullfs can report the same device as the root filesystem.
 				// Omit every live mount explicitly, including devfs.
 				exclude := []string{"/.p", "/dev", "/proc", "/compat/linux/proc", "/usr/ports", "/packages", "/distfiles"}
+				if l.Source != "" {
+					exclude = append(exclude, "/usr/src")
+				}
 				if l.Options != "" || l.Settings.TmpfsFor("data") {
 					exclude = append(exclude, "/var/db/ports")
 				}

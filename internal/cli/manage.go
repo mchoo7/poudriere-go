@@ -436,7 +436,18 @@ func createTree(ctx context.Context, c config.Settings, f flags, base, name stri
 			meta["method"] = key
 		}
 		if f.has('S') {
-			meta["srcpath"] = f.get('S')
+			src, e := filepath.Abs(f.get('S'))
+			if e != nil {
+				return 1, e
+			}
+			src, e = filepath.EvalSymlinks(src)
+			if e != nil {
+				return 1, e
+			}
+			if st, e := os.Stat(src); e != nil || !st.IsDir() || src == "/" {
+				return 1, fmt.Errorf("invalid source directory %q", src)
+			}
+			meta["srcpath"] = src
 		}
 	}
 	if method == "null" {

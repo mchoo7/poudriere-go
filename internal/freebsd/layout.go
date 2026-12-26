@@ -21,6 +21,7 @@ import (
 
 // Layout describes the registered inputs and private working directories for a build.
 type Layout struct {
+	Source                                                   string
 	jailHooks                                                JailHooks
 	workerRoot, referenceArchive                             string
 	resident                                                 bool
@@ -138,6 +139,15 @@ func RegisteredPool(o config.Options, c config.Settings, n int) (*Pool, error) {
 	}
 	if l.Base, err = registered(filepath.Join(jailDir, "mnt")); err != nil {
 		return nil, err
+	}
+	if _, e := os.Lstat(filepath.Join(jailDir, "srcpath")); e == nil {
+		if l.Source, err = registered(filepath.Join(jailDir, "srcpath")); err != nil {
+			return nil, err
+		}
+	} else if !os.IsNotExist(e) {
+		return nil, e
+	} else if st, e := os.Lstat(l.Base + "/usr/src"); e == nil && st.IsDir() {
+		l.Source = l.Base + "/usr/src"
 	}
 	if l.Ports, err = PortsDir(c.Registry, o.Tree); err != nil {
 		return nil, err
@@ -445,6 +455,9 @@ func (p *Pool) isolated(ctx context.Context, name string, fn func(string) error)
 		}
 	}
 	var extra []string
+	if l.Source != "" {
+		extra = append(extra, "usr/src")
+	}
 	if l.referenceArchive != "" {
 		for _, path := range readOnlyPaths(l.Settings) {
 			if _, e := os.Lstat(l.Base + path); e == nil {
@@ -582,6 +595,9 @@ func (p *Pool) isolated(ctx context.Context, name string, fn func(string) error)
 	mounts := []mount{
 		{l.Ports, "/usr/ports", "ro"}, {l.Distfiles, "/distfiles", distMode}, {l.Packages, "/packages", mode},
 	}
+	if l.Source != "" {
+		mounts = append(mounts, mount{l.Source, "/usr/src", "ro"})
+	}
 	if l.ExportRoot == "" && l.Manual == "" {
 		if l.Settings.Immutable == "schg" && !cloneRoot {
 			if err = p.protectBase(ctx, root); err != nil {
@@ -589,6 +605,9 @@ func (p *Pool) isolated(ctx context.Context, name string, fn func(string) error)
 			}
 		}
 		for _, path := range readOnlyPaths(l.Settings) {
+			if path == "/usr/src" && l.Source != "" {
+				continue
+			}
 			src, dst := l.Base+path, root+path
 			if _, e := os.Lstat(src); os.IsNotExist(e) {
 				continue

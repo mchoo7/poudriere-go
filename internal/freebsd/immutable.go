@@ -49,6 +49,9 @@ func (p *Pool) protectBase(ctx context.Context, root string) error {
 
 func (l *Layout) baseMount(src, dst, root string) bool {
 	path, ok := strings.CutPrefix(dst, root)
+	if ok && path == "/usr/src" && l.Source != "" {
+		return src == l.Source
+	}
 	return ok && src == l.Base+path && slices.Contains(readOnlyPaths(l.Settings), path)
 }
 
