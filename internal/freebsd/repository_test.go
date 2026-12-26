@@ -505,3 +505,49 @@ func TestPkgcleanPendingBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNewNameSeedsFromShellBuild(t *testing.T) {
+	for _, clean := range []bool{false, true} {
+		root := t.TempDir()
+		dir := root + "/.building"
+		if err := os.MkdirAll(dir+"/All", 0755); err != nil {
+			t.Fatal(err)
+		}
+		for path, data := range map[string]string{"/.buildname": "old\n", "/All/pkg-1.pkg": "package"} {
+			if err := os.WriteFile(dir+path, []byte(data), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		task := engine.Task{Package: "pkg-1", Origin: "misc/pkg"}
+		g, err := engine.Plan([]engine.Task{task})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := openRepository(root, "new", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		r.importRecords = func(_ string, records map[string]record, _ []string) error {
+			rec := records["pkg-1"]
+			rec.Task = task
+			records["pkg-1"] = rec
+			return nil
+		}
+		pending, err := r.Prepare(g, nil, clean, false)
+		if err != nil || (len(pending.Packages()) > 0) != clean {
+			t.Fatal(pending, err)
+		}
+		if !clean {
+			if err = r.Publish(t.Context(), g, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = os.Stat(root + "/.latest/All/pkg-1.pkg"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = os.Stat(dir); !os.IsNotExist(err) {
+				t.Fatal("stale shell stage", err)
+			}
+		}
+	}
+}

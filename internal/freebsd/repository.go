@@ -68,6 +68,8 @@ type record struct {
 // committing the journal and publishing. Remember which directory we
 // adopted and which packages were already complete across all three steps.
 type migration struct {
+	// nil identifies older, exact-name resume records.
+	SourceName    *string
 	Device, Inode uint64
 	Flat          bool
 	Archives      map[string]string
@@ -96,7 +98,11 @@ func (r *Repository) checkMigration() error {
 	}
 	id := st.Sys().(*syscall.Stat_t)
 	name, err := readMarker(dir, ".buildname")
-	if uint64(id.Dev) != m.Device || uint64(id.Ino) != m.Inode || err != nil || ".real_"+name != r.generation {
+	expected := strings.TrimPrefix(r.generation, ".real_")
+	if m.SourceName != nil {
+		expected = *m.SourceName
+	}
+	if uint64(id.Dev) != m.Device || uint64(id.Ino) != m.Inode || err != nil || name != expected {
 		return errors.New("original .building repository changed during migration")
 	}
 	if _, err := os.Lstat(r.backupPath()); !os.IsNotExist(err) {
@@ -462,6 +468,29 @@ func (r *Repository) prepare(g *engine.Graph, force map[string]bool, clean, dry 
 	prior, err := r.prior()
 	if err != nil {
 		return nil, err
+	}
+	// A new name starts a new journal. Reuse packages through the ordinary
+	// incremental checks without importing the previous job outcomes.
+	if !r.flat && r.Original == nil {
+		source, st, e := CleanupSource(r.root, false)
+		if e != nil {
+			return nil, e
+		}
+		if st != nil {
+			name, e := readMarker(source, ".buildname")
+			if e != nil {
+				return nil, e
+			}
+			id := st.Sys().(*syscall.Stat_t)
+			r.migration = &migration{Device: uint64(id.Dev), Inode: uint64(id.Ino), SourceName: &name}
+			if e = r.checkMigration(); e != nil {
+				return nil, e
+			}
+			prior = source
+			if !clean && r.Message != nil {
+				r.Message("Using packages from previously failed or uncommitted build: %s", prior)
+			}
+		}
 	}
 	if r.Original != nil {
 		if clean || dry {
