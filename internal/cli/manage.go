@@ -674,7 +674,7 @@ func populateJail(ctx context.Context, c config.Settings, f flags, mnt, method, 
 		if strings.HasPrefix(method, "url=") {
 			root = strings.TrimRight(strings.TrimPrefix(method, "url="), "/")
 		}
-		return release(ctx, mnt, root, cpu, c.NoLib32, f.has('K'))
+		return release(ctx, mnt, root, releaseSets(c, f))
 	case strings.HasPrefix(method, "src=") || method == "src" || strings.HasPrefix(method, "git") || strings.HasPrefix(method, "svn"):
 		src := f.get('S')
 		if strings.HasPrefix(method, "src=") {
@@ -698,7 +698,21 @@ func populateJail(ctx context.Context, c config.Settings, f flags, mnt, method, 
 	return fmt.Errorf("unknown jail method %q", method)
 }
 
-func release(ctx context.Context, mnt, url, arch string, noLib32, kernel bool) error {
+func releaseSets(c config.Settings, f flags) []string {
+	sets := []string{"base.txz"}
+	if !c.NoSrc && !f.has('S') {
+		sets = append(sets, "src.txz")
+	}
+	if !c.NoLib32 {
+		sets = append(sets, "lib32.txz")
+	}
+	if f.has('K') {
+		sets = append(sets, "kernel.txz")
+	}
+	return sets
+}
+
+func release(ctx context.Context, mnt, url string, sets []string) error {
 	dir, err := os.MkdirTemp("", "poudriere-release-")
 	if err != nil {
 		return err
@@ -711,13 +725,6 @@ func release(ctx context.Context, mnt, url, arch string, noLib32, kernel bool) e
 		return err
 	}
 	manifest := field(dir, "MANIFEST")
-	sets := []string{"base.txz"}
-	if !noLib32 {
-		sets = append(sets, "lib32.txz")
-	}
-	if kernel {
-		sets = append(sets, "kernel.txz")
-	}
 	for _, name := range sets {
 		var sum string
 		for line := range strings.Lines(manifest) {
@@ -727,7 +734,7 @@ func release(ctx context.Context, mnt, url, arch string, noLib32, kernel bool) e
 				break
 			}
 		}
-		if name == "lib32.txz" && (sum == "" || arch != "amd64") {
+		if name != "base.txz" && sum == "" {
 			continue
 		}
 		if len(sum) != 64 {

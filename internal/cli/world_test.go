@@ -86,3 +86,18 @@ func TestUpdateStages(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReleaseSources(t *testing.T) {
+	if !slices.Contains(releaseSets(config.Settings{}, nil), "src.txz") {
+		t.Fatal("missing default src")
+	}
+	if slices.Contains(releaseSets(config.Settings{}, flags{'S': {"/src"}}), "src.txz") {
+		t.Fatal("external source ignored")
+	}
+	root := t.TempDir()
+	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root+"\nNO_SRC=yes")
+	c, err := (config.Options{Etc: root}).Load()
+	if err != nil || slices.Contains(releaseSets(c, nil), "src.txz") {
+		t.Fatal(err)
+	}
+}
