@@ -138,6 +138,12 @@ func (r *Repository) publishFlat() error {
 			add(entry.Name())
 		}
 	}
+	// Match committed job digests before replacing even the first live
+	// archive. Keep the receipt private until every file is installed.
+	const marker = ".flat-records.json"
+	if e = r.save(filepath.Join(r.dir, marker)); e != nil {
+		return e
+	}
 	for _, path := range paths {
 		if err := root.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			return err
@@ -194,7 +200,15 @@ func (r *Repository) publishFlat() error {
 			}
 		}
 	}
-	if e = r.save(filepath.Join(r.root, ".flat-records.json")); e != nil {
+	for _, dir := range []string{"All/Hashed", "All", "Latest", "."} {
+		if e = syncDirectory(filepath.Join(r.root, dir)); e != nil && !os.IsNotExist(e) {
+			return e
+		}
+	}
+	if e = root.Rename(r.generation+"/"+marker, marker); e != nil {
+		return e
+	}
+	if e = syncDirectory(r.root); e != nil {
 		return e
 	}
 	if e = os.Remove(r.state); e != nil && !os.IsNotExist(e) {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -105,5 +106,23 @@ func TestRejectInvalidOriginalJournalBeforeWriting(t *testing.T) {
 				t.Fatal("overwrote projection", err)
 			}
 		})
+	}
+}
+
+func TestResumePreservesOriginalOrder(t *testing.T) {
+	c, g, dir := originalJournal(t)
+	path := dir + "/.poudriere.ports.built"
+	const lines = "devel/lib@tiny~docs lib-docs 45\ndevel/fetched fetched 1\n"
+	if err := os.WriteFile(path, []byte(lines), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(dir + "/.poudriere.ports.fetched"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Execute(t.Context(), c, func(context.Context, int, Task, io.Writer) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || !strings.HasPrefix(string(data), lines) {
+		t.Fatal(string(data), err)
 	}
 }

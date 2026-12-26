@@ -180,11 +180,12 @@ func (e *PhaseFailure) Unwrap() error { return e.Err }
 type Worker func(context.Context, int, Task, io.Writer) error
 
 type Outcome struct {
-	PackageReady bool   `json:"package_ready,omitempty"`
-	Package      string `json:"package"`
-	Result       string `json:"result"`
-	Detail       string `json:"detail,omitempty"`
-	Elapsed      int    `json:"elapsed"`
+	FailureReason string `json:"-"`
+	PackageReady  bool   `json:"package_ready,omitempty"`
+	Package       string `json:"package"`
+	Result        string `json:"result"`
+	Detail        string `json:"detail,omitempty"`
+	Elapsed       int    `json:"elapsed"`
 }
 
 // ErrFetched lets the worker report a verified remote archive through
@@ -328,6 +329,7 @@ func (g *Graph) schedule(ctx context.Context, n int, run Worker, j *journal) err
 					return
 				}
 				defer log.Close()
+				attemptStart := j.offset(pkg)
 				var dst io.Writer = log
 				if j.run.TimestampLogs {
 					dst = &timestampLog{dst: log, start: start}
@@ -345,16 +347,24 @@ func (g *Graph) schedule(ctx context.Context, n int, run Worker, j *journal) err
 						return
 					}
 					c.outcome.Result = "failed"
+					cause := err
 					phase, reason := "build", ""
 					var failure *PhaseFailure
 					if errors.As(err, &failure) {
 						phase = failure.Phase
+						cause = failure.Err
 						c.outcome.PackageReady = failure.PackageReady
 					}
+					// Keep the diagnostic separate from the legacy error class.
+					msg := strings.TrimSpace(cause.Error())
+					if len(msg) > 1024 {
+						msg = strings.ToValidUTF8(msg[:1024], "")
+					}
+					c.outcome.FailureReason = msg
 					if j.run.ClassifyFailure {
 						_, displayName := task.Display()
 						if src, e := j.r.Open("logs/" + displayName + ".log"); e == nil {
-							reason = failureReason(src)
+							reason = failureReason(io.NewSectionReader(src, attemptStart, j.offset(pkg)-attemptStart))
 							src.Close()
 						}
 					}

@@ -14,6 +14,37 @@ Point `--root` at the directory containing masters such as
 and relative symlinks. Use **Build history** if a master has no `latest`
 link.
 
+For indexed queries and phase links, grant the web account read access
+to `$POUDRIERE_DATA/state/<master>/poudriere.db` and its `-wal` and
+`-shm` files, plus search access to the parent directories. The console
+opens SQLite read-only and can serve a copy of the logs without the database.
+Keep the [state directory](sqlite.md#what-to-keep) outside any published
+report tree.
+
+The **Build attempts and phases** table in the log viewer links to the
+corresponding byte ranges. A phase link adds `?phase=<id>` to the raw
+log URL. It only works for a phase recorded for that build and file.
+Use `?attempt=1` for the first attempt or `?attempt=latest` for the most
+recent one. Ranges are relative to the selected section. The full log
+remains available at its usual URL.
+
+On a build page, expand the run count to compare the total elapsed time
+with the time spent executing runs. The table lists interruptions and
+their reasons. After an unexpected stop, the last recorded event provides
+an estimate of the run end time. The **Failure** link jumps directly to the failing phase.
+
+**Port trends** compares the most recent two recorded compilations for
+each master, architecture, origin, flavor and subpackage. A new failure
+follows a successful build. The slowdown filter compares two successful
+builds with a nonzero baseline and requires at least a 25% increase.
+Failure rates include all built and failed results, including historical
+results after log cleanup. They exclude fetches, inspections and dry runs.
+For a failed job, `failure_reason` contains the worker's diagnostic and
+`failure_class` contains the label from log analysis when available.
+The classifier reads only the failed attempt, even if the log includes
+earlier attempts.
+These comparisons require read access to SQLite.
+
 An explicit root bypasses shell configuration. Otherwise the console reads
 local settings once at startup and uses `$POUDRIERE_DATA/logs/bulk`.
 
@@ -54,10 +85,13 @@ optionally `build`, which accepts a build name, `latest` (default) or
 | `/api/v1/builds` | Latest builds. Use `all=1` for all history or `mastername` for one master. |
 | `/api/v1/build` | Summary, counters, active jobs and machine snapshot. |
 | `/api/v1/ports` | Package results, failure phases, skip reasons and impact. |
+| `/api/v1/runs` | Run history, execution time, requested origins, jail details and reuse count. |
+| `/api/v1/plan` | Rebuild reasons, dependencies, options, distfiles and archives with versions, ABI, sizes and digests when known. Filter by `action=scheduled`, `reused` or `trimmed`. |
+| `/api/v1/trends` | Port comparisons. Filter with `status=new`, `slower` or `failed`. Use `arch` to select failures seen only on one architecture across the available masters. |
 | `/api/v1/events` | Server-Sent Events for the dashboard, a master, a build or a log. |
 | `/data/{master}/{build}/logs/{file}.log` | Plain text log with HTTP range support. |
 
-List responses include `page`, `size`, `total` and either `builds` or `ports`.
+List responses include `page`, `size`, `total` and `builds`, `ports` or `trends`.
 Use `q` for text search and `status` for a state. Pages start at 1 and
 default to 25 items, with a maximum of 200.
 
@@ -74,7 +108,17 @@ curl -G http://127.0.0.1:8080/api/v1/ports \
 ### Live updates
 
 Event payloads are JSON. On `snapshot`, refresh the visible page or query
-the API again. A new connection receives the current revision.
+the API again. A new connection receives the current revision. A build
+snapshot can include a `changed` list of up to 100 package names. Treat
+this as a hint and reload the current page after reconnecting. Browsers
+share a watcher for the same build. The console updates changed rows in
+place when the order is stable. It reconciles the visible rows when a
+filter, sort or page boundary changes, including empty results. A switch
+of the `latest` link reloads the page content.
+
+The overview and history watch a SQLite revision for each master. A change
+to an older build or log cleanup also advances that revision. Legacy trees
+use file timestamps.
 
 To follow a log, supply all three parameters `mastername`, `build` and
 `file` (including `.log`). Replace the displayed text on `reset` with the

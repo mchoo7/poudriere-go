@@ -11,24 +11,43 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"unicode/utf8"
+
+	"poudriere/internal/storage"
 )
 
 // Store is rooted at POUDRIERE_DATA/logs/bulk. Each build and log directory
 // gets its own narrower root. A user-controlled path is never joined to an
 // absolute path and then reopened after validation.
-type Store struct{ root *os.Root }
+type Store struct {
+	masterNames []string
+	masterStamp string
+	coverage    map[string]coverage
+	root        *os.Root
+	mu          sync.Mutex
+	readers     map[string]*storage.DB
+}
 
 func Open(path string) (*Store, error) {
 	r, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{root: r}, nil
+	return &Store{root: r, readers: make(map[string]*storage.DB)}, nil
 }
 
-func (s *Store) Close() error { return s.root.Close() }
+func (s *Store) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var err error
+	for _, db := range s.readers {
+		err = errors.Join(err, db.Close())
+	}
+	s.readers = nil
+	return errors.Join(err, s.root.Close())
+}
 
 func Valid(name string) bool {
 	return name != "" && !strings.HasPrefix(name, ".") && name != "latest-per-pkg" &&
@@ -214,6 +233,9 @@ func (s *Store) Summary(master, name string) (Summary, error) {
 		return Summary{}, err
 	}
 	defer r.Close()
+	if sum, ok := s.indexSummary(r, master, name); ok {
+		return sum, nil
+	}
 	b, err := summary(r, master, name)
 	if err != nil {
 		return Summary{}, err
@@ -245,14 +267,28 @@ func (s *Store) History(master string) ([]Summary, error) {
 		return nil, err
 	}
 	defer r.Close()
+	if list, ok := s.indexedHistory(r, master); ok {
+		return list, nil
+	}
 	files, err := fs.ReadDir(r.FS(), ".")
 	if err != nil {
 		return nil, err
 	}
+	indexed := s.indexHistory(master)
 	list := []Summary{}
 	for _, f := range files {
 		if !f.IsDir() || !Valid(f.Name()) || alias(f.Name()) {
 			continue
+		}
+		if item, ok := indexed[f.Name()]; ok {
+			if root, e := dir(r, f.Name()); e == nil {
+				match := item.token == token(root)
+				root.Close()
+				if match {
+					list = append(list, item.Summary)
+					continue
+				}
+			}
 		}
 		if b, e := s.Summary(master, f.Name()); e == nil {
 			list = append(list, b)
@@ -269,24 +305,25 @@ func Sort(list []Summary) {
 }
 
 func (s *Store) List(all bool) ([]Summary, error) {
-	files, err := fs.ReadDir(s.root.FS(), ".")
+	names, err := s.masters()
 	if err != nil {
 		return nil, err
 	}
-	list := []Summary{}
-	for _, f := range files {
-		if !f.IsDir() || !Valid(f.Name()) {
-			continue
-		}
+	groups := make([][]Summary, len(names))
+	errs := make([]error, len(names))
+	parallelMasters(names, func(i int, name string) {
 		if all {
-			builds, err := s.History(f.Name())
-			if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return nil, err
-			}
-			list = append(list, builds...)
-		} else if b, err := s.Summary(f.Name(), "latest"); err == nil {
-			list = append(list, b)
+			groups[i], errs[i] = s.History(name)
+		} else if b, e := s.Summary(name, "latest"); e == nil {
+			groups[i] = []Summary{b}
 		}
+	})
+	list := []Summary{}
+	for i, g := range groups {
+		if errs[i] != nil && !errors.Is(errs[i], fs.ErrNotExist) {
+			return nil, errs[i]
+		}
+		list = append(list, g...)
 	}
 	Sort(list)
 	return list, nil
@@ -305,6 +342,9 @@ func (s *Store) Managed(master, name string) bool {
 		return false
 	}
 	defer r.Close()
+	if token(r) != "" {
+		return true
+	}
 	info, err := r.Lstat(".plan.json")
 	return err == nil && info.Mode().IsRegular()
 }
@@ -315,6 +355,9 @@ func (s *Store) read(master, name string, ports bool) (*Build, error) {
 		return nil, err
 	}
 	defer r.Close()
+	if b, ok := s.indexBuild(r, master, name, ports); ok {
+		return b, nil
+	}
 	sum, err := summary(r, master, name)
 	if err != nil {
 		return nil, err

@@ -22,6 +22,7 @@ import (
 
 type command func(context.Context, io.Writer, io.Writer, string, ...string) error
 type Pool struct {
+	outputs                                          *Repository
 	freezeReference                                  func(context.Context) error
 	checks                                           *libraryChecks
 	dirtyPorts                                       map[string]bool
@@ -462,6 +463,7 @@ func (p *Pool) Build(ctx context.Context, id int, t engine.Task, out io.Writer) 
 				}
 			}
 		}
+		p.captureManifests(ctx, name, t)
 		return nil
 	})
 	if err == nil && qa == nil && p.layout != nil {

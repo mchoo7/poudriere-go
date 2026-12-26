@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"poudriere/internal/build"
@@ -19,6 +20,8 @@ import (
 var assets embed.FS
 
 type Server struct {
+	mu       sync.Mutex
+	watchers map[streamKey]*watcher
 	store    *build.Store
 	mux      *http.ServeMux
 	tmpl     *template.Template
@@ -40,7 +43,7 @@ func New(store *build.Store) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{store: store, mux: http.NewServeMux(), tmpl: tmpl, interval: 2 * time.Second}
-	for _, pattern := range []string{"/{$}", "/index.html", "/history", "/jail.html", "/build.html", "/log", "/api/v1/builds", "/api/v1/build", "/api/v1/ports"} {
+	for _, pattern := range []string{"/{$}", "/index.html", "/history", "/trends", "/api/v1/trends", "/api/v1/runs", "/api/v1/plan", "/jail.html", "/build.html", "/log", "/api/v1/builds", "/api/v1/build", "/api/v1/ports"} {
 		s.mux.HandleFunc("GET "+pattern, s.show)
 	}
 	for _, pattern := range []string{"/data/.data.json", "/data/{master}/.data.json", "/data/{master}/{name}/.data.json", "/data/{master}/{name}/.data.mini.json"} {
@@ -85,6 +88,13 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+func writePorts(w http.ResponseWriter, pagination pager, rows []build.Row) {
+	writeJSON(w, struct {
+		pager
+		Ports []build.Row `json:"ports"`
+	}{pagination, rows})
+}
+
 func (s *Server) inline(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, buildURL(r.PathValue("master"), r.PathValue("name")), http.StatusFound)
 }
@@ -127,6 +137,18 @@ func (s *Server) raw(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	phase, attempt := r.URL.Query().Get("phase"), r.URL.Query().Get("attempt")
+	if phase != "" || attempt != "" {
+		if info, e := f.Stat(); e == nil {
+			phases := s.store.LogPhases(r.PathValue("master"), r.PathValue("name"), file, info.Size())
+			if start, end, ok := build.LogRange(phases, phase, attempt); ok {
+				http.ServeContent(w, r, file, time.Time{}, io.NewSectionReader(f, start, end-start))
+				return
+			}
+		}
+		http.NotFound(w, r)
+		return
+	}
 	http.ServeContent(w, r, file, time.Time{}, f)
 }
 
@@ -137,6 +159,44 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request) {
 		p.Name = "latest"
 	}
 	switch r.URL.Path {
+	case "/api/v1/plan":
+		p.window(0)
+		ports, total, ok := s.store.PlanPage(p.Master, p.Name, q.Get("action"), q.Get("q"), build.Number(q.Get("page")), p.Pager.Size)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		p.window(total)
+		writeJSON(w, struct {
+			pager
+			Ports []build.PlannedPort `json:"ports"`
+		}{p.Pager, ports})
+		return
+	case "/api/v1/runs":
+		runs, ok := s.store.Execution(p.Master, p.Name)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, runs)
+		return
+	case "/trends", "/api/v1/trends":
+		p.Kind, p.Title = "trends", "Port trends"
+		p.window(0)
+		trends, total, err := s.store.TrendPage(p.Master, q.Get("q"), q.Get("status"), q.Get("arch"), build.Number(q.Get("page")), p.Pager.Size)
+		if err != nil {
+			http.Error(w, "Cannot read port history", 500)
+			return
+		}
+		p.window(total)
+		p.Trends = trends
+		if r.URL.Path == "/api/v1/trends" {
+			writeJSON(w, struct {
+				pager
+				Trends []build.Trend `json:"trends"`
+			}{p.Pager, p.Trends})
+			return
+		}
 	case "/log":
 		f, err := s.store.Log(p.Master, p.Name, p.File)
 		if err != nil {
@@ -149,14 +209,32 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		if st, e := f.Stat(); e == nil {
+			p.Phases = s.store.LogPhases(p.Master, p.Name, p.File, st.Size())
+		}
 		p.Title = p.File
 		p.Kind = "log"
 	case "/build.html", "/api/v1/build", "/api/v1/ports":
+		p.window(0)
+		var indexed build.Page
+		ok := false
+		if r.URL.Path != "/api/v1/build" {
+			indexed, ok = s.store.PortPage(p.Master, p.Name, q.Get("status"), q.Get("q"), q.Get("sort"), build.Number(q.Get("page")), p.Pager.Size, r.URL.Path == "/build.html")
+		}
+		if ok && r.URL.Path == "/api/v1/ports" {
+			p.window(indexed.Total)
+			writePorts(w, p.Pager, indexed.Rows)
+			return
+		}
 		read := s.store.Read
-		if r.URL.Path == "/api/v1/build" {
+		if ok || r.URL.Path == "/api/v1/build" {
 			read = s.store.Activity
 		}
-		b, err := read(p.Master, p.Name)
+		resolved := p.Name
+		if ok {
+			resolved = indexed.Name
+		}
+		b, err := read(p.Master, resolved)
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -170,39 +248,68 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.Kind = "build"
-		p.results(b)
+		if ok {
+			p.Build = b
+			p.Master = b.Master
+			p.Name = b.Name
+			p.Title = b.Name
+			p.Execution, _ = s.store.Execution(p.Master, p.Name)
+			p.Details = indexed.Details
+			p.Ports, p.Blockers, p.Chains = indexed.Rows, indexed.Blockers, indexed.Chains
+			p.window(indexed.Total)
+		} else {
+			p.results(b)
+		}
 		if r.URL.Path == "/api/v1/ports" {
-			writeJSON(w, struct {
-				pager
-				Ports []build.Row `json:"ports"`
-			}{p.Pager, p.Ports})
+			writePorts(w, p.Pager, p.Ports)
 			return
 		}
 	default:
 		var list []build.Summary
 		var err error
+		var master string
 		switch {
 		case r.URL.Path == "/jail.html" || (r.URL.Path == "/api/v1/builds" && p.Master != ""):
-			p.Kind = "jail"
-			p.Title = p.Master
-			list, err = s.store.History(p.Master)
+			p.Kind, p.Title, master = "jail", p.Master, p.Master
 		case r.URL.Path == "/history" || q.Get("all") == "1":
-			p.Kind = "history"
-			p.Title = "Build history"
-			list, err = s.store.List(true)
-		default:
-			list, err = s.store.List(false)
+			p.Kind, p.Title = "history", "Build history"
 		}
-		if err != nil {
-			http.NotFound(w, r)
-			return
+		p.window(0)
+		var h build.HistoryWindow
+		var indexed bool
+		if p.Kind == "history" || master != "" {
+			h, indexed = s.store.HistoryPage(master, q.Get("status"), q.Get("q"), q.Get("sort"), build.Number(q.Get("page")), p.Pager.Size)
 		}
-		p.history(list)
+		if indexed {
+			p.Stats = totals{h.Running, h.Completed, h.Failed, h.Ports}
+			p.Builds = h.Builds
+			p.window(h.Total)
+		} else {
+			if p.Kind == "jail" {
+				list, err = s.store.History(master)
+			} else {
+				list, err = s.store.List(p.Kind == "history")
+			}
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			p.history(list)
+		}
 		if r.URL.Path == "/api/v1/builds" {
 			writeJSON(w, struct {
 				pager
 				Builds []build.Summary `json:"builds"`
 			}{p.Pager, p.Builds})
+			return
+		}
+	}
+	if r.Header.Get("X-Poudriere-Rows") != "" && (p.Kind == "build" || p.Kind == "overview" || p.Kind == "jail" || p.Kind == "history") {
+		w.Header().Set("Cache-Control", "no-store")
+		if p.Kind != "build" || r.Header.Get("X-Poudriere-Build") == url.QueryEscape(p.Name) {
+			if err := s.delta(w, r, p); err != nil {
+				http.Error(w, "Cannot render update", 500)
+			}
 			return
 		}
 	}

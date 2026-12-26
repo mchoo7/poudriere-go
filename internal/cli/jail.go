@@ -363,6 +363,9 @@ func cleanJail(ctx context.Context, c config.Settings, jail string, what []strin
 			return fmt.Errorf("invalid cleanup category %q", item)
 		}
 	}
+	if all {
+		paths["state"] = 1
+	}
 	other, err := os.ReadDir(filepath.Join(c.Registry, "jails"))
 	if err != nil {
 		return err

@@ -29,6 +29,7 @@ test ! -e "$root/usr/local/bin/go"
 tools=/usr/local/libexec/poudriere
 test -s "$root/usr/local/share/licenses/poudriere/cpdup"
 test -s "$root/usr/local/share/licenses/poudriere/libucl"
+test -s "$root/usr/local/share/licenses/poudriere/go-sqlite3"
 test ! -e "$root$tools/poudriere-ucl"
 mkdir "$root/var/tmp/input" "$root/var/tmp/output"
 echo "archive" >"$root/var/tmp/input/file"

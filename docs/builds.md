@@ -66,13 +66,31 @@ for build notifications.
 
 A **master** identifies a jail, ports tree and optional set, for example
 `example-default-debug`. Under `POUDRIERE_DATA` (normally `$BASEFS/data`),
-logs and recovery state live in `logs/bulk/<master>/<build>/`. Published
-packages default to `packages/<master>/`.
+each master has its own database at `state/<master>/poudriere.db`. Logs
+remain in `logs/bulk/<master>/<build>/`. Published packages default to
+`packages/<master>/`.
 
 - Press Ctrl+T on FreeBSD or run `poudriere status -b` to inspect active jobs.
 - To cancel a build, run `poudriere jail -k` with the same jail, tree and set.
 - To resume, repeat the build with the same `-B` name, origins, selectors
   and settings. Use a new name for a fresh build.
+
+On the next native build Poudriere reclaims abandoned workers and closes
+unfinished attempts. Reusing the build name starts a new run. The coordinator
+checks the saved plan and verifies staged output digests before accepting
+completed jobs. It checks the requested origins, resolved dependencies,
+options, package selection, fetch settings, builder environment and QA
+policy. Worker counts and reporting settings can change between runs.
+Before retrying an interrupted job it discards unverified
+outputs from the staging repository. If the plan or a committed package
+has changed, keep the old logs and use a new name.
+Earlier Go journals in `.plan.json` and `.results/` are imported on resume.
+The next writer upgrades older SQLite databases. Older builds can lack
+options, distfiles and error messages. If only the initial queue size was
+recorded, reports use the original `.poudriere.ports.tobuild` list until
+a validated resume supplies the missing entries. The first compatible
+resume of a database without a separate build policy hash records one
+for future checks.
 
 When resuming a build from the original Poudriere, stop its coordinator
 and workers first. Keep the logs and the matching `.building` directory
@@ -83,6 +101,33 @@ removing it.
 Back up the repository before changing `ATOMIC_PACKAGE_REPOSITORY`.
 Conversion can temporarily require space for both layouts. In flat mode
 readers can see a partially published update.
+
+### Storage and backups
+
+Keep `$POUDRIERE_DATA/state` on local storage, even when serving packages
+or logs from NFS. Stop writers and [back up state, logs and repositories
+together](sqlite.md#what-to-keep) to preserve the ability to resume.
+
+Use `poudriere logclean` to remove logs and their build listings.
+SQLite [retains results for port trends](sqlite.md#logs-and-history)
+after the logs expire.
+
+Setting `HTML_JSON_UPDATE_INTERVAL=0` disables JSON updates. The coordinator
+still records resource samples in SQLite during a build, so the live
+console can show activity without generating JSON files on each update.
+
+### Optional ports metadata cache
+
+Set `PORTS_METADATA_CACHE=yes` in `poudriere.conf` to reuse port metadata
+queries across builds. This defaults to off. Enable it only when the
+answers to `make -V` are reproducible. Leave it off for makefiles that
+read changing external inputs such as the time or files outside the tree.
+
+The cache checks Git revisions of the ports tree and overlays, jail and
+architecture details, make settings, saved options and planning flags.
+Changing the Git revision of any tree invalidates the whole cache. Dirty
+or unversioned trees and metadata hooks bypass it. The build still
+resolves the graph and checks the repository on each invocation.
 
 ## Jails and images
 

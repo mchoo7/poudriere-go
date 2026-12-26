@@ -10,7 +10,7 @@ import (
 // jobs of its dependencies. Its run job also waits for its own build.
 // Since the build edge already enforces the run dependencies, the longest
 // downstream path can be computed in one reverse topological pass.
-func (j *journal) dependencies() error {
+func (j *journal) dependencies() func() error {
 	full := j.run.FullPlan
 	if full == nil {
 		full = j.graph
@@ -61,52 +61,55 @@ func (j *journal) dependencies() error {
 			}
 		}
 	}
-	slices.Sort(all)
-	slices.Sort(available)
-	slices.Sort(edges)
-	edges = slices.Compact(edges)
-	write := func(key string, lines []string) error {
-		var data string
-		if len(lines) > 0 {
-			data = strings.Join(lines, "\n") + "\n"
+	// Delay file publication until the saved plan has been validated.
+	return func() error {
+		slices.Sort(all)
+		slices.Sort(available)
+		slices.Sort(edges)
+		edges = slices.Compact(edges)
+		write := func(key string, lines []string) error {
+			var data string
+			if len(lines) > 0 {
+				data = strings.Join(lines, "\n") + "\n"
+			}
+			return writeAtomic(j.r, ".poudriere."+key+"%", []byte(data))
 		}
-		return writeAtomic(j.r, ".poudriere."+key+"%", []byte(data))
-	}
-	for key, lines := range map[string][]string{"all_pkgs": all, "all_pkgs_not_ignored": available, "pkg_deps": edges} {
-		if err := write(key, lines); err != nil {
+		for key, lines := range map[string][]string{"all_pkgs": all, "all_pkgs_not_ignored": available, "pkg_deps": edges} {
+			if err := write(key, lines); err != nil {
+				return err
+			}
+		}
+		reversed := make([]string, 0, len(edges))
+		for _, edge := range edges {
+			job, dep, _ := strings.Cut(edge, " ")
+			reversed = append(reversed, dep+" "+job)
+		}
+		if !j.run.Dry {
+			slices.Sort(boosts)
+			if err := write("pkg_deps.ptsort", append(reversed, boosts...)); err != nil {
+				return err
+			}
+			ranking := make([]string, 0, len(scores))
+			for job, score := range scores {
+				ranking = append(ranking, fmt.Sprintf("%7d %s", score, job))
+			}
+			slices.Sort(ranking)
+			slices.Reverse(ranking)
+			if err := write("pkg_deps_priority", ranking); err != nil {
+				return err
+			}
+		}
+		slices.Sort(reversed)
+		if err := j.graphFiles(reversed, "pkg_deps.dot", "pkg_pool"); err != nil {
 			return err
 		}
+		// Cached dependency run jobs still satisfy edges from pending builds.
+		trimmed := slices.DeleteFunc(reversed, func(edge string) bool {
+			_, job, _ := strings.Cut(edge, " ")
+			return !pendingJobs[job]
+		})
+		return j.graphFiles(trimmed, "pkg_deps_trimmed.dot", "pkg_deps_trimmed")
 	}
-	reversed := make([]string, 0, len(edges))
-	for _, edge := range edges {
-		job, dep, _ := strings.Cut(edge, " ")
-		reversed = append(reversed, dep+" "+job)
-	}
-	if !j.run.Dry {
-		slices.Sort(boosts)
-		if err := write("pkg_deps.ptsort", append(reversed, boosts...)); err != nil {
-			return err
-		}
-		ranking := make([]string, 0, len(scores))
-		for job, score := range scores {
-			ranking = append(ranking, fmt.Sprintf("%7d %s", score, job))
-		}
-		slices.Sort(ranking)
-		slices.Reverse(ranking)
-		if err := write("pkg_deps_priority", ranking); err != nil {
-			return err
-		}
-	}
-	slices.Sort(reversed)
-	if err := j.graphFiles(reversed, "pkg_deps.dot", "pkg_pool"); err != nil {
-		return err
-	}
-	// Cached dependency run jobs still satisfy edges from pending builds.
-	trimmed := slices.DeleteFunc(reversed, func(edge string) bool {
-		_, job, _ := strings.Cut(edge, " ")
-		return !pendingJobs[job]
-	})
-	return j.graphFiles(trimmed, "pkg_deps_trimmed.dot", "pkg_deps_trimmed")
 }
 
 // Project the in-memory graph onto the line-oriented inventories consumed

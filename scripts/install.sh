@@ -38,6 +38,7 @@ install -m 0444 docs/man/*.8 "$base/share/man/man8/"
 install -m 0444 LICENSE "$licenses/LICENSE"
 install -m 0444 external/cpdup/LICENSE "$licenses/cpdup"
 install -m 0444 external/libucl/COPYING "$licenses/libucl"
+install -m 0444 external/go-sqlite3.LICENSE "$licenses/go-sqlite3"
 install -m 0444 completions/bash/poudriere "$base/share/bash-completion/completions/"
 install -m 0444 completions/zsh/_poudriere "$base/share/zsh/site-functions/"
 tmp=$(mktemp -d)

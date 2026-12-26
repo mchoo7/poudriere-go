@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,9 +16,20 @@ import (
 	"time"
 
 	"poudriere/internal/build"
+	"poudriere/internal/storage"
 )
 
 type Run struct {
+	ABI, StagedToken   string
+	planning           *planning
+	Inputs             storage.Inputs
+	Reused             map[string]bool
+	RebuildReason      map[string]string
+	PackageInfo        func(name, digest string, info *storage.Package)
+	OutputSizes        func(Task) (map[string]int64, error)
+	RecoverPublication func(name, token string) (bool, error)
+	DiscardOutput      func(Task, []string) error
+	Archives           func(Task) (map[string]string, error)
 	// Optional fault injection used by the queue race regressions.
 	RunnerEnterDelay, RunnerExitDelay, QueueReadDelay time.Duration
 	LogsForIgnored                                    bool
@@ -70,6 +79,8 @@ type manifest struct {
 }
 
 type journal struct {
+	db       *storage.DB
+	session  *storage.Run
 	priority map[string]int
 	active   map[string]bool
 	r        *os.Root
@@ -80,6 +91,10 @@ type journal struct {
 }
 
 func writeAtomic(r *os.Root, path string, data []byte) error {
+	return replaceFile(r, path, data, true)
+}
+
+func replaceFile(r *os.Root, path string, data []byte, durable bool) error {
 	tmp := path + ".tmp%"
 	_ = r.Remove(tmp)
 	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
@@ -88,7 +103,7 @@ func writeAtomic(r *os.Root, path string, data []byte) error {
 	}
 	defer r.Remove(tmp)
 	_, err = f.Write(data)
-	if err == nil {
+	if durable && err == nil {
 		err = f.Sync()
 	}
 	if e := f.Close(); err == nil {
@@ -117,15 +132,18 @@ func (j *journal) put(field, value string) error {
 			return err
 		}
 	}
-	return writeAtomic(j.r, path, []byte(value+"\n"))
+	return replaceFile(j.r, path, []byte(value+"\n"), j.session == nil)
 }
 
 func (j *journal) start(id int, t Task, now int64) error {
+	origin, pkg := t.Display()
+	if err := j.session.BeginJob(t.Package, id, "logs/"+pkg+".log", j.offset(t.Package), now); err != nil {
+		return err
+	}
 	j.active[t.Package] = true
 	if err := j.remaining(); err != nil {
 		return err
 	}
-	origin, pkg := t.Display()
 	if j.run.Progress != nil {
 		j.run.Progress(id, t, Outcome{})
 	}
@@ -133,6 +151,7 @@ func (j *journal) start(id int, t Task, now int64) error {
 }
 
 func (j *journal) idle(id int) error { return j.put(fmt.Sprintf("status.%02d", id), "idle:") }
+
 func (j *journal) log(pkg string) (*os.File, error) {
 	_, pkg = j.graph.tasks[pkg].Display()
 	name := "logs/" + pkg + ".log"
@@ -196,17 +215,16 @@ func (j *journal) indexLog(pkg, name string) error {
 	return nil
 }
 
-// Persist an immutable result first. Projection files can be rebuilt from
-// these records if the process dies between writes.
+// Commit before releasing dependents or publishing compatibility files.
 func (j *journal) commit(o Outcome, id int) error {
-	delete(j.active, o.Package)
-	data, err := json.Marshal(o)
+	item, err := j.collect(o)
 	if err != nil {
 		return err
 	}
-	if err := writeAtomic(j.r, ".results/"+o.Package, data); err != nil {
+	if err := j.session.Commit(item, j.offset(o.Package)); err != nil {
 		return err
 	}
+	delete(j.active, o.Package)
 	if o.Result == "ignored" && j.run.LogsForIgnored {
 		file, e := j.log(o.Package)
 		if e != nil {
@@ -307,65 +325,11 @@ func (j *journal) project(o Outcome) error {
 }
 
 func (j *journal) prepare(c Run, m string, fresh bool) error {
-	plan := manifest{Master: m, Name: c.Name, Tasks: j.graph.tasks, Started: c.Started.Unix()}
-	switch data, err := j.r.ReadFile(".plan.json"); {
-	case err == nil:
-		var saved manifest
-		if json.Unmarshal(data, &saved) != nil || saved.Name != c.Name || saved.Master != m {
-			return errors.New("invalid saved build plan")
-		}
-		// Compare persisted fields only. Metadata lookup caches are not
-		// exported and empty slices round trip through JSON as nil.
-		have, _ := json.Marshal(saved.Tasks)
-		want, _ := json.Marshal(plan.Tasks)
-		if !bytes.Equal(have, want) {
-			return errors.New("saved build plan differs, use another -B name")
-		}
-		plan = saved
-	case !errors.Is(err, fs.ErrNotExist):
-		return err
-	default:
-		if !fresh {
-			old, err := readLegacy(j.r, c, m, j.graph)
-			if err != nil {
-				return err
-			}
-			if c.Original != nil && !reflect.DeepEqual(c.Original, old) {
-				return errors.New("original build changed during repository preparation")
-			}
-			plan.Started, plan.Imported = old.Started, old.Results
-		}
-		for _, dir := range []string{"logs", ".results"} {
-			if err := j.r.Mkdir(dir, 0755); err != nil {
-				st, e := j.r.Lstat(dir)
-				if fresh || !os.IsExist(err) || e != nil || !st.IsDir() {
-					return err
-				}
-			}
-		}
-		// Persist imported results atomically with the plan, before any
-		// legacy append-only files can be truncated or reconstructed.
-		data, err := json.Marshal(plan)
-		if err != nil {
-			return err
-		}
-		if err := writeAtomic(j.r, ".plan.json", data); err != nil {
-			return err
-		}
-	}
-	for _, dir := range []string{"errors", "built", "ignored", "fetched"} {
-		if err := j.r.MkdirAll("logs/"+dir, 0755); err != nil {
-			return err
-		}
-	}
-	for _, k := range []string{"failed", "built", "ignored", "skipped", "fetched", "inspected"} {
-		if err := writeAtomic(j.r, ".poudriere.ports."+k, nil); err != nil {
-			return err
-		}
-	}
-	if err := j.dependencies(); err != nil {
+	if err := j.r.MkdirAll("logs", 0755); err != nil {
 		return err
 	}
+	publishDependencies := j.dependencies()
+	jobs := make([]storage.Job, 0, len(j.graph.order))
 	var queued, tobuild []string
 	blocked := map[string]string{}
 	for _, pkg := range j.graph.order {
@@ -394,27 +358,33 @@ func (j *journal) prepare(c Run, m string, fresh bool) error {
 		if blocked[pkg] == "" {
 			tobuild = append(tobuild, line)
 		}
-		if o, ok := plan.Imported[pkg]; ok {
-			if o.Package != pkg {
-				return fmt.Errorf("invalid imported outcome for %s", pkg)
-			}
-			if err := j.project(o); err != nil {
-				return err
-			}
-			continue
-		}
-		data, err := j.r.ReadFile(".results/" + pkg)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
+		base, flavor, _ := strings.Cut(origin, "@")
+		jobs = append(jobs, storage.Job{Options: t.Options, Distfiles: t.Distfiles, Producer: pkg, Origin: base, Flavor: flavor, Package: archive, Subpackage: t.Subpackage, Inputs: t.Inputs, Priority: j.priority[pkg], Reason: reason, ToBuild: blocked[pkg] == "", BuildDeps: t.Deps, Runtime: t.Runtime, Outputs: t.Archives()})
+	}
+	overlays := ""
+	if len(c.Overlays) > 0 {
+		overlays = " " + strings.Join(c.Overlays, " ")
+	}
+	saved, err := j.begin(m, fresh, overlays, jobs)
+	if err != nil {
+		return err
+	}
+	for _, dir := range []string{"errors", "built", "ignored", "fetched"} {
+		if err := j.r.MkdirAll("logs/"+dir, 0755); err != nil {
 			return err
 		}
-		var o Outcome
-		if json.Unmarshal(data, &o) != nil || o.Package != pkg {
-			return fmt.Errorf("invalid saved outcome for %s", pkg)
+	}
+	for _, k := range []string{"failed", "built", "ignored", "skipped", "fetched", "inspected"} {
+		if err := writeAtomic(j.r, ".poudriere.ports."+k, nil); err != nil {
+			return err
 		}
-		if err := j.project(o); err != nil {
+	}
+
+	if err = publishDependencies(); err != nil {
+		return err
+	}
+	for _, o := range saved {
+		if err = j.project(o); err != nil {
 			return err
 		}
 	}
@@ -429,6 +399,11 @@ func (j *journal) prepare(c Run, m string, fresh bool) error {
 		}
 	}
 	if c.Dry {
+		var preview []storage.Result
+		owners := map[string]string{}
+		for _, job := range jobs {
+			owners[job.Package] = job.Producer
+		}
 		for _, pkg := range j.graph.order {
 			if _, ok := j.done[pkg]; ok || blocked[pkg] == "" {
 				continue
@@ -437,18 +412,22 @@ func (j *journal) prepare(c Run, m string, fresh bool) error {
 			if j.graph.tasks[pkg].Ignore != "" {
 				kind = "ignored"
 			}
-			if err := j.project(Outcome{Package: pkg, Result: kind, Detail: blocked[pkg]}); err != nil {
+			detail := blocked[pkg]
+			if kind == "skipped" {
+				detail = owners[detail]
+			}
+			preview = append(preview, storage.Result{Producer: pkg, Kind: kind, Detail: detail})
+			if err := j.project(Outcome{Package: pkg, Result: kind, Detail: detail}); err != nil {
 				return err
 			}
 		}
-	}
-	overlays := ""
-	if len(c.Overlays) != 0 {
-		overlays = " " + strings.Join(c.Overlays, " ")
+		if err = j.session.Preview(preview); err != nil {
+			return err
+		}
 	}
 	for k, v := range map[string]string{
-		"started": fmt.Sprint(plan.Started), "mastername": m, "jailname": c.Jail, "setname": c.Set, "ptname": c.Tree,
-		"overlays": overlays, "stats_tobuild": strconv.Itoa(len(tobuild)), "buildname": c.Name, "stats_queued": fmt.Sprint(len(plan.Tasks)),
+		"started": fmt.Sprint(j.session.Started), "mastername": m, "jailname": c.Jail, "setname": c.Set, "ptname": c.Tree,
+		"overlays": overlays, "stats_tobuild": strconv.Itoa(len(tobuild)), "buildname": c.Name, "stats_queued": fmt.Sprint(len(j.graph.tasks)),
 	} {
 		if err := j.put(k, v); err != nil {
 			return err
@@ -493,6 +472,9 @@ func (j *journal) prepare(c Run, m string, fresh bool) error {
 		}
 	}
 	if err := j.remaining(); err != nil {
+		return err
+	}
+	if err := j.session.Transition("running", "parallel_build:", 0); err != nil {
 		return err
 	}
 	return j.put("status", "parallel_build:")
@@ -543,17 +525,16 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 		return
 	}
 	defer parent.Close()
-	lock, err := parent.OpenFile(".build.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
-	if err != nil {
-		return
+	if c.planning == nil {
+		lock, err := lockBuild(parent, m)
+		if err != nil {
+			return 0, err
+		}
+		defer lock.Close()
 	}
-	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return 0, fmt.Errorf("lock %s: %w", m, err)
-	}
-	err = parent.Mkdir(c.Name, 0755)
+	err = newBuild(parent, c.Name)
 	fresh := err == nil
-	if planningFailure != "" && errors.Is(err, fs.ErrExist) {
+	if planningFailure != "" && c.planning == nil && errors.Is(err, fs.ErrExist) {
 		return 0, nil
 	}
 	if !fresh {
@@ -570,39 +551,57 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 		return
 	}
 	defer r.Close()
-	j := journal{r: r, graph: g, done: map[string]Outcome{}, counts: map[string]int{}, run: c, active: map[string]bool{}}
+	db, err := storage.Open(c.Root, m, true)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	if err = build.ReconcileCleanup(db, parent); err != nil {
+		return 0, err
+	}
+	j := journal{db: db, r: r, graph: g, done: map[string]Outcome{}, counts: map[string]int{}, run: c, active: map[string]bool{}}
 	if err = j.prepare(c, m, fresh); err != nil {
+		if j.session != nil {
+			err = errors.Join(err, j.session.Finish("crashed", "stopped:crashed:", err.Error(), time.Now().Unix()))
+		}
 		return
 	}
-	if c.DisableJSON && fresh {
-		for _, name := range []string{".data.json", ".data.mini.json"} {
-			if err = writeAtomic(r, name, nil); err != nil {
-				return
-			}
-		}
-	}
 	defer func() {
-		status := "stopped:done:"
-		if err != nil {
-			status = "stopped:crashed:"
-		}
-		if planningFailure != "" {
-			status = "stopped:crashed:err:" + planningFailure
-		}
-		if ctx.Err() != nil {
-			status = "stopped:sigterm:"
-		}
 		for id := 1; id <= c.Workers; id++ {
 			err = errors.Join(err, j.idle(id))
 		}
-		if !c.DisableJSON {
+		if !c.Dry || !c.DisableJSON {
 			err = errors.Join(err, j.sample(parallel))
 		}
-		err = errors.Join(err, j.put("ended", fmt.Sprint(time.Now().Unix())), j.put("status", status))
-		if err == nil && !c.Dry && planningFailure == "" {
-			err = point(parent, "latest-done", c.Name)
+		err = errors.Join(err, sealLogs(db, r, j.session.Token))
+		state, status, reason := "completed", "stopped:done:", ""
+		switch {
+		case ctx.Err() != nil:
+			state, status, reason = "interrupted", "stopped:sigterm:", context.Cause(ctx).Error()
+		case planningFailure != "":
+			state, status, reason = "planning_failed", "stopped:crashed:err:"+planningFailure, planningFailure
+		case err != nil:
+			state, status, reason = "crashed", "stopped:crashed:", err.Error()
+		case c.Dry:
+			state = "dry_run"
 		}
-		err = errors.Join(err, c.reports(path))
+		ended := time.Now().Unix()
+		exportErr := errors.Join(j.session.Finish(state, status, reason, ended), j.put("ended", fmt.Sprint(ended)), j.put("status", status))
+		if len(j.active) != 0 {
+			clear(j.active)
+			exportErr = errors.Join(exportErr, j.remaining())
+		}
+		if err == nil && exportErr == nil && !c.Dry && planningFailure == "" {
+			exportErr = point(parent, "latest-done", c.Name)
+		}
+		exportErr = errors.Join(exportErr, c.reports(path, db))
+		if exportErr == nil && c.DisableJSON {
+			exportErr = build.RecordHistory(db, parent)
+		}
+		if exportErr == nil {
+			exportErr = db.Exported(j.session.Token)
+		}
+		err = errors.Join(err, exportErr)
 		if c.Dry || planningFailure != "" {
 			return
 		}
@@ -616,26 +615,29 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 			err = c.Hook.Call("bulk", 0, args...)
 		}
 	}()
+	if c.DisableJSON && (fresh || c.planning != nil) {
+		for _, name := range []string{".data.json", ".data.mini.json"} {
+			if err = writeAtomic(r, name, nil); err != nil {
+				return
+			}
+		}
+	}
 	if err = point(parent, "latest", c.Name); err != nil {
 		return
 	}
 	if planningFailure != "" {
-		// There is no validated plan yet. A subsequent real build can
-		// import the empty result files through the legacy resume path.
-		return 0, r.Remove(".plan.json")
+		return 0, nil
 	}
 	if c.Dry {
 		return 0, nil
 	}
-	if !c.DisableJSON {
-		if err = j.sample(parallel); err != nil {
-			return
-		}
-	}
-	if err = c.reports(path); err != nil {
+	if err = j.sample(parallel); err != nil {
 		return
 	}
-	if c.JSONInterval > 0 && !c.DisableJSON {
+	if err = c.reports(path, db); err != nil {
+		return
+	}
+	if c.JSONInterval > 0 || c.DisableJSON {
 		stop := j.updates(path, parallel)
 		defer stop()
 	}
@@ -651,6 +653,9 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 	}
 	count = j.counts["failed"] + j.counts["skipped"]
 	if c.Finalize != nil && !(c.SkipCommitOnFailure && j.counts["failed"] > 0) {
+		if err = j.session.Transition("publishing", "committing:", 0); err != nil {
+			return
+		}
 		if err = j.put("status", "committing:"); err != nil {
 			return
 		}
@@ -665,7 +670,7 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 
 // Serialize the top index across different masters. Per-master updates
 // already hold the ordinary build lock.
-func (c Run) reports(path string) error {
+func (c Run) reports(path string, db *storage.DB) error {
 	if !c.DisableJSON {
 		if err := build.Publish("build", filepath.Join(path, c.Name)); err != nil {
 			return err
@@ -679,7 +684,7 @@ func (c Run) reports(path string) error {
 	if c.DisableJSON {
 		return nil
 	}
-	if err := build.Publish("jail", path); err != nil {
+	if err := build.PublishMaster(path, db); err != nil {
 		return err
 	}
 	root, err := os.Open(c.Root)
@@ -720,8 +725,50 @@ func (c Run) Recover(master string) error {
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return fmt.Errorf("lock %s: %w", master, err)
 	}
-	name, err := parent.Readlink("latest")
-	if err != nil || !build.Valid(name) {
+	latest, _ := parent.Readlink("latest")
+	// A kill before latest is switched can leave an active transaction
+	// associated with a different directory, including a resumed build.
+	if _, e := os.Lstat(filepath.Join(storage.Directory(c.Root), master, "poudriere.db")); e == nil {
+		db, e := storage.Open(c.Root, master, true)
+		if e != nil {
+			return e
+		}
+		defer db.Close()
+		if e = build.ReconcileCleanup(db, parent); e != nil {
+			return e
+		}
+		rows, e := db.Query("SELECT name FROM builds WHERE deleting=0 AND (export_pending=1 OR ended_at IS NULL) ORDER BY id")
+		if e != nil {
+			return e
+		}
+		defer rows.Close()
+		var active []string
+		for rows.Next() {
+			var name string
+			if e = rows.Scan(&name); e != nil {
+				return e
+			}
+			active = append(active, name)
+		}
+		if e = rows.Err(); e != nil {
+			return e
+		}
+		for _, name := range active {
+			if e = c.recoverBuild(parent, master, name, true); e != nil {
+				return e
+			}
+			if name == latest {
+				latest = ""
+			}
+		}
+	} else if !os.IsNotExist(e) {
+		return e
+	}
+	return c.recoverBuild(parent, master, latest, false)
+}
+
+func (c Run) recoverBuild(parent *os.Root, master, name string, active bool) error {
+	if !build.Valid(name) || name == "latest" || name == "latest-done" {
 		return nil
 	}
 	st, err := parent.Lstat(name)
@@ -734,19 +781,66 @@ func (c Run) Recover(master string) error {
 	}
 	defer r.Close()
 	status, err := r.ReadFile(".poudriere.status")
-	if err != nil || strings.HasPrefix(string(status), "stopped:") {
+	if !active && (err != nil || strings.HasPrefix(string(status), "stopped:")) {
 		return nil
 	}
-	data, err := r.ReadFile(".plan.json")
-	if os.IsNotExist(err) {
-		return nil
+	final, ended := "stopped:crashed:", time.Now().Unix()
+	var projection *storage.DB
+	var dry bool
+	token, e := r.ReadFile(storage.Marker)
+	if active && os.IsNotExist(e) {
+		if pending, pe := r.ReadFile(pendingMarker); pe == nil {
+			token, e = pending, nil
+		}
 	}
-	if err != nil {
-		return err
-	}
-	var m manifest
-	if json.Unmarshal(data, &m) != nil || m.Name != name || m.Master != master {
-		return errors.New("invalid interrupted build manifest")
+	if e == nil {
+		db, e := storage.Open(c.Root, master, true)
+		if e != nil {
+			return e
+		}
+		defer db.Close()
+		key := strings.TrimSpace(string(token))
+		var state string
+		projection = db
+		if e = db.QueryRow("SELECT state,dry FROM builds WHERE name=? AND token=?", name, key).Scan(&state, &dry); e != nil {
+			return e
+		}
+		if err = sealLogs(db, r, key); err != nil {
+			return err
+		}
+		if _, pe := r.Lstat(storage.Marker); os.IsNotExist(pe) {
+			if err = r.Rename(pendingMarker, storage.Marker); err != nil {
+				return err
+			}
+		}
+		published := false
+		if state == "publishing" && c.RecoverPublication != nil {
+			published, e = c.RecoverPublication(name, key)
+			if e != nil {
+				return e
+			}
+		}
+		final, ended, e = db.Recover(name, key, published)
+		if e != nil {
+			return e
+		}
+		if err = repairProjection(db, r, master, name, key); err != nil {
+			return err
+		}
+	} else if os.IsNotExist(e) {
+		data, err := r.ReadFile(".plan.json")
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var m manifest
+		if json.Unmarshal(data, &m) != nil || m.Name != name || m.Master != master {
+			return errors.New("invalid interrupted build manifest")
+		}
+	} else {
+		return e
 	}
 	j := journal{r: r}
 	entries, err := fs.ReadDir(r.FS(), ".")
@@ -764,14 +858,30 @@ func (c Run) Recover(master string) error {
 			}
 		}
 	}
-	if err = j.put("ended", fmt.Sprint(time.Now().Unix())); err != nil {
+	if err = j.put("ended", fmt.Sprint(ended)); err != nil {
 		return err
 	}
-	if err = j.put("status", "stopped:crashed:"); err != nil {
+	if err = j.put("status", final); err != nil {
 		return err
+	}
+	if final == "stopped:done:" && !dry {
+		if err = point(parent, "latest-done", name); err != nil {
+			return err
+		}
 	}
 	c.Name = name
-	return c.reports(path)
+	if err = c.reports(parent.Name(), projection); err != nil {
+		return err
+	}
+	if projection != nil {
+		if c.DisableJSON {
+			if err = build.RecordHistory(projection, parent); err != nil {
+				return err
+			}
+		}
+		return projection.Exported(strings.TrimSpace(string(token)))
+	}
+	return nil
 }
 
 func (c Run) publishReport(dir string) error {

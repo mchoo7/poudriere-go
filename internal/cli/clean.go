@@ -161,7 +161,7 @@ func purgeLogs(s *build.Store, root, master string, names []string) error {
 		if b.Active() || b.Status == "" {
 			return fmt.Errorf("build %s in use", name)
 		}
-		if e = r.RemoveAll(name); e != nil {
+		if e = s.RemoveBuild(master, name, r.RemoveAll); e != nil {
 			return e
 		}
 	}

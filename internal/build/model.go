@@ -141,6 +141,14 @@ func (b *Build) Rows() []Row {
 			if seen[p.Package] {
 				continue
 			}
+			// Without a classifier, the legacy parser puts the final
+			// duration into the empty error column. Normalize the view
+			// without changing the original report's field layout.
+			if k == "failed" && p.Elapsed == "" {
+				if _, err := strconv.ParseUint(p.Error, 10, 64); err == nil {
+					p.Elapsed, p.Error = p.Error, ""
+				}
+			}
 			seen[p.Package] = true
 			status := k
 			if status == "tobuild" || status == "remaining" {

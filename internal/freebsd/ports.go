@@ -19,11 +19,12 @@ import (
 var originPattern = regexp.MustCompile(`^[A-Za-z0-9_+][-A-Za-z0-9_+.]*\/[A-Za-z0-9_+][-A-Za-z0-9_+.]*(@[-A-Za-z0-9_+.]+)?(~[a-z0-9_]+)?$`)
 
 type Selection struct {
-	OnMove                         func(from, to string)
-	DefaultAll                     bool
-	Origins                        []string
-	All, Test, Recursive, Testport bool
-	PrepareJobs                    int
+	SkipRecursive, Clean, CleanListed bool
+	OnMove                            func(from, to string)
+	DefaultAll                        bool
+	Origins                           []string
+	All, Test, Recursive, Testport    bool
+	PrepareJobs                       int
 }
 
 func (p *Pool) Resolve(ctx context.Context, origins []string, test bool) (*engine.Graph, error) {
@@ -138,6 +139,10 @@ func (p *Pool) Plan(ctx context.Context, s Selection) (*engine.Graph, error) {
 	if err := p.Hook.Call("gather_port_vars", 0, "start"); err != nil {
 		return nil, err
 	}
+	cache := p.metadataCache(ctx)
+	if cache != nil {
+		defer cache.db.Close()
+	}
 	var tasks []engine.Task
 	err := p.withPlanner(ctx, func(j string) error {
 		expanded := make(map[string]bool)
@@ -184,6 +189,7 @@ func (p *Pool) Plan(ctx context.Context, s Selection) (*engine.Graph, error) {
 			pending = nil
 			found := make([]engine.Task, len(batch))
 			errs := make([]error, len(batch))
+			hits := make([]bool, len(batch))
 			var group sync.WaitGroup
 			workers := min(len(batch), max(1, s.PrepareJobs))
 			for i := range workers {
@@ -192,7 +198,10 @@ func (p *Pool) Plan(ctx context.Context, s Selection) (*engine.Graph, error) {
 						if ctx.Err() != nil {
 							return
 						}
-						found[k], errs[k] = p.metadata(ctx, j, batch[k])
+						found[k], hits[k] = cache.lookup(batch[k])
+						if !hits[k] {
+							found[k], errs[k] = p.metadata(ctx, j, batch[k])
+						}
 					}
 				})
 			}
@@ -203,6 +212,11 @@ func (p *Pool) Plan(ctx context.Context, s Selection) (*engine.Graph, error) {
 			for n, t := range found {
 				if errs[n] != nil {
 					return errs[n]
+				}
+				if cache != nil && !hits[n] {
+					if err := cache.remember(t); err != nil {
+						return err
+					}
 				}
 				t.RequiredBy = requiredBy[t.Origin]
 				base, _, flavored := strings.Cut(t.Origin, "@")
@@ -289,6 +303,16 @@ func (p *Pool) Plan(ctx context.Context, s Selection) (*engine.Graph, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if cache != nil {
+		if cache.key != p.metadataKey(ctx) {
+			return nil, fmt.Errorf("ports metadata inputs changed while planning, retry the build")
+		}
+		if len(cache.entries) > 0 {
+			if e := cache.save(); e != nil {
+				return nil, e
+			}
+		}
 	}
 	g, err := engine.Plan(tasks)
 	if err == nil {

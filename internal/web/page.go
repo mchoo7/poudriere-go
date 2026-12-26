@@ -13,6 +13,10 @@ import (
 )
 
 type page struct {
+	Execution                       build.Execution
+	Trends                          []build.Trend
+	Details                         map[string]build.PortDetail
+	Phases                          []build.LogPhase
 	LogRoot                         string
 	Kind, Title, Master, Name, File string
 	Query                           url.Values
@@ -111,25 +115,7 @@ func (p *page) history(list []build.Summary) {
 			p.Builds = append(p.Builds, b)
 		}
 	}
-	key := p.Query.Get("sort")
-	slices.SortStableFunc(p.Builds, func(a, b build.Summary) int {
-		if strings.HasPrefix(key, "-") {
-			a, b = b, a
-		}
-		switch strings.TrimPrefix(key, "-") {
-		case "master":
-			return cmp.Compare(a.Master, b.Master)
-		case "name":
-			return cmp.Compare(a.Name, b.Name)
-		case "status":
-			return cmp.Compare(a.State(), b.State())
-		case "failed":
-			return cmp.Compare(a.Count("failed"), b.Count("failed"))
-		case "started":
-			return cmp.Compare(build.Number(a.Started), build.Number(b.Started))
-		}
-		return 0
-	})
+	build.SortHistory(p.Builds, p.Query.Get("sort"))
 	lo, hi := p.window(len(p.Builds))
 	p.Builds = p.Builds[lo:hi]
 }

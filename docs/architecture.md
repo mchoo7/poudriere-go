@@ -40,15 +40,17 @@ can enable includes. Queue messages and package manifests cannot run macros.
 
 ## State and reporting
 
-The engine records the build plan and completed jobs on disk for recovery.
-It also writes the traditional `.poudriere.*` files, logs and reports used
-by existing tools. The [build reader](../internal/build/) gives the CLI
-and console a common view of current and historical builds. No database
-server is required.
+Each master has a [SQLite database](sqlite.md) for build plans, results,
+repository metadata and history. Workers report phases and results to the
+coordinator. It commits each result and its verified outputs before the
+scheduler releases dependent jobs. The active graph stays in memory.
 
-The [web server](../internal/web/) confines reads to the configured log
-tree. It renders HTML with Go templates and embeds CSS, SVG and JavaScript.
-Search, filtering and pagination work without JavaScript. Server-Sent Events
-refresh the visible results and stream log changes independently of legacy
-JSON publication. HTTP requests never source shell configuration or start
-builds.
+The CLI, [web console](web.md) and legacy JSON exporter share a
+[build reader](../internal/build/). A build report reads counters, workers
+and package lists in one SQLite snapshot. The exporter maintains the
+`.poudriere.*` files, JSON, HTML and links used by existing tools. Original
+and copied log trees remain readable through the file reader.
+
+The web service uses Go templates and embedded assets. Server-Sent Events
+refresh visible results and stream log changes independently of JSON
+generation. HTTP requests never source shell configuration or start builds.

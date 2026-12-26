@@ -405,6 +405,10 @@ DISTFILES_CACHE=/usr/ports/distfiles
 # Default: yes
 #GIT_TREE_DIRTY_CHECK=yes
 
+# Reuse make -V output for clean Git checkouts with reproducible port
+# metadata. Leave disabled when makefiles depend on external state.
+#PORTS_METADATA_CACHE=yes
+
 # The devfs ruleset to apply inside the jail to /dev
 # See /etc/defaults/devfs.rules for the default one
 #DEVFS_RULESET=4

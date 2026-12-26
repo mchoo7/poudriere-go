@@ -57,6 +57,7 @@ func (v InvalidWorkFormat) Error() string {
 }
 
 type Settings struct {
+	MetadataCache                                     bool
 	RunnerEnterDelay, RunnerExitDelay, QueueReadDelay time.Duration
 	// Package-base patterns for the original builder failpoints.
 	Failpoints                                                                           map[string][]string
@@ -223,7 +224,7 @@ printf '%s\000' \
     "FP_BUILD_PKG_ERR_PKGNAMES=${FP_BUILD_PKG_ERR_PKGNAMES-}" "FP_BUILD_PKG_TRAP_PKGNAMES=${FP_BUILD_PKG_TRAP_PKGNAMES-}" \
     "FP_BUILD_PKG_SETE_PKGNAMES=${FP_BUILD_PKG_SETE_PKGNAMES-}" "FP_BUILD_PKG_EXIT_PKGNAMES=${FP_BUILD_PKG_EXIT_PKGNAMES-}" \
     "USE_PORTLINT=${USE_PORTLINT:-no}" "PKG_REPRODUCIBLE=${PKG_REPRODUCIBLE:-yes}" "BAD_PKGNAME_DEPS_ARE_FATAL=${BAD_PKGNAME_DEPS_ARE_FATAL:-no}" \
-    "GIT_TREE_DIRTY_CHECK=${GIT_TREE_DIRTY_CHECK:-yes}" "HTML_TRACK_REMAINING=${HTML_TRACK_REMAINING:-no}" "DETERMINE_BUILD_FAILURE_REASON=${DETERMINE_BUILD_FAILURE_REASON:-yes}" \
+    "PORTS_METADATA_CACHE=${PORTS_METADATA_CACHE:-no}" "GIT_TREE_DIRTY_CHECK=${GIT_TREE_DIRTY_CHECK:-yes}" "HTML_TRACK_REMAINING=${HTML_TRACK_REMAINING:-no}" "DETERMINE_BUILD_FAILURE_REASON=${DETERMINE_BUILD_FAILURE_REASON:-yes}" \
     "PKG_NO_VERSION_FOR_DEPS=${PKG_NO_VERSION_FOR_DEPS:-no}" "SKIP_RECURSIVE_REBUILD=${SKIP_RECURSIVE_REBUILD:-0}" "ORPHAN_SHLIB_REBUILD_IGNORELIST=${ORPHAN_SHLIB_REBUILD_IGNORELIST-}" \
     "DELETE_UNKNOWN_FILES=${DELETE_UNKNOWN_FILES:-yes}" "TRIM_ORPHANED_BUILD_DEPS=${TRIM_ORPHANED_BUILD_DEPS:-yes}" \
     "NULLFS_PATHS=${NULLFS_PATHS-}" "IMMUTABLE_BASE=${IMMUTABLE_BASE-}" \
@@ -470,6 +471,7 @@ printf '%s\000' \
 		ProcFS:            vals["USE_PROCFS"] == "yes",
 		TrackRemaining:    vals["HTML_TRACK_REMAINING"] == "yes",
 		ClassifyFailure:   vals["DETERMINE_BUILD_FAILURE_REASON"] == "yes",
+		MetadataCache:     vals["PORTS_METADATA_CACHE"] == "yes",
 		DirtyCheck:        vals["GIT_TREE_DIRTY_CHECK"] != "no",
 		Hosted:            vals["HTML_TYPE"] == "hosted",
 		DeleteUnqueued:    vals["DELETE_UNQUEUED_PACKAGES"],

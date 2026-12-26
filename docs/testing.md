@@ -8,6 +8,38 @@ make check
 scripts/test-install.sh
 ```
 
+The recovery tests send `SIGKILL` to isolated child processes during
+planning, a worker attempt, job completion, schema migration, repository
+preparation, publication and log cleanup. Cleanup tests interrupt both
+partial and complete directory removal. The parent reopens the files and
+checks that recovery preserves unrelated directories and historical results.
+Report tests compare SQLite exports with the file reader, then damage
+the compatibility files and check that the committed results still win.
+Upgrade tests cover older failure labels, subpackage digests and history
+after log cleanup.
+
+For metadata benchmarks, point `TMPDIR` at the filesystem you want to
+measure. A memory-backed temporary directory hides disk synchronization
+costs.
+
+```sh
+TMPDIR=/var/tmp go test ./internal/engine ./internal/freebsd ./internal/web ./internal/build \
+    -run '^$' -bench 'JobJournal|PortMetadata|PortPage|TrendPage' -benchtime=100x -benchmem
+```
+
+- `JobJournal` compares four synchronized file writes per job with SQLite
+  transactions, both alone and with the compatibility exports enabled.
+- `PortMetadata` measures cold misses and insertion, updates and warm
+  lookups for 1,000 entries. The fixture supplies the metadata normally
+  obtained from `make -V`.
+- `PortPage` compares the file and SQLite readers for a sorted 25-row
+  page from a 30,000-job build.
+- `TrendPage` compares returning all 30,000 port comparisons with returning
+  a 25-row page. SQLite ranks the same 60,000 historical results in both
+  cases. `-benchmem` measures Go allocations only.
+
+These benchmarks exclude fixture setup, jail operations and compilation.
+
 `make check` runs `go vet` and the Go race tests. The installation test
 uses a temporary prefix to check packaging, reinstallation and preservation
 of local settings. To use a separate BSD make, run `bmake check` and

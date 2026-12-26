@@ -1,0 +1,29 @@
+{{define "trends"}}
+<h1>Port trends</h1>
+<p class="subtitle">Compare the last two compilations of each port on the same master and architecture. Failure rates include all recorded compilations, even after log cleanup.</p>
+<section>
+<div class="section-head"><h2>Ports <span class="count">{{human .Pager.Total}}</span></h2>
+<form class="filters" action="/trends">
+<input name="q" type="search" placeholder="Origin or flavor" aria-label="Origin or flavor" value="{{.Query.Get "q"}}">
+<input name="mastername" placeholder="Master" aria-label="Master" value="{{.Master}}">
+<input name="arch" placeholder="Failures only on arch" aria-label="Failures only on architecture" value="{{.Query.Get "arch"}}">
+<select name="status" aria-label="Comparison">
+<option value="">All ports</option>
+<option value="failed" {{if eq (.Query.Get "status") "failed"}}selected{{end}}>Any failure</option>
+<option value="new" {{if eq (.Query.Get "status") "new"}}selected{{end}}>New failures</option>
+<option value="slower" {{if eq (.Query.Get "status") "slower"}}selected{{end}}>At least 25% slower</option>
+</select><button type="submit">Filter</button></form></div>
+{{if .Trends}}<div class="scroll"><table>
+<thead><tr><th>Origin</th><th>Master</th><th>Failures</th><th>Previous</th><th>Latest</th></tr></thead>
+<tbody>{{range .Trends}}<tr>
+<td class="mono">{{.Origin}}{{if .Flavor}}@{{.Flavor}}{{end}}{{if .Subpackage}}~{{.Subpackage}}{{end}}</td>
+<td>{{.Master}}<small>{{.Arch}}</small></td>
+<td>{{.Failures}} / {{.Runs}}<small>{{.Rate}}</small></td>
+<td>{{if .Previous}}{{if .PreviousFile}}<a href="/log?mastername={{.Master}}&amp;build={{.Previous}}&amp;file={{.PreviousFile}}">{{.Previous}}</a>{{else}}{{.Previous}}{{end}}
+<small>{{.PriorResult}} · {{duration .PriorSeconds}} {{.PriorFailure}}</small>{{else}}—{{end}}</td>
+<td>{{if .CurrentFile}}<a href="/log?mastername={{.Master}}&amp;build={{.Latest}}&amp;file={{.CurrentFile}}">{{.Latest}}</a>{{else}}{{.Latest}}{{end}}
+<small>{{.Result}} · {{duration .Seconds}} {{.Phase}} {{.Class}} {{.Reason}}</small></td>
+</tr>{{end}}</tbody></table></div>{{else}}<div class="empty">No matching compilations</div>{{end}}
+{{template "pager" .Pager}}
+</section>
+{{end}}

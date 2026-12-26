@@ -164,7 +164,8 @@ grep -v '^misc/subpkg-dep ' "$results" >"$work/restored"
 cmp "$work/completed" "$work/restored"
 test "$(wc -l <"$results")" -eq 3
 test "$(cat "$resume_log/.poudriere.stats_built")" = 3
-test -s "$resume_log/.plan.json"
+test -s "$resume_log/.poudriere.dbid"
+test -s "$work/data/state/migration-default-resume/poudriere.db"
 test -s "$resume_repo/All/subpkg-dep-1.0.pkg"
 test ! -e "$resume_repo/.building"
 test -d "$resume_repo/.resumed_interrupted"
@@ -190,7 +191,7 @@ for field in setname overlays stats_inspected stats_queued stats_failed stats_bu
 done
 test "$(cat "$logs/migrated/.poudriere.stats_inspected")" = 2
 test "$(cat "$repo/.buildname")" = migrated
-sh "$(dirname "$0")/test-web-freebsd.sh" "$new" "$logs" inspect migrated
+sh "$(dirname "$0")/test-web-freebsd.sh" "$new" "$logs" inspect migrated "$work/data/state/migration-default"
 for cli in reference candidate; do
     "$cli" -s HTML_JSON_UPDATE_INTERVAL=0 bulk -Snj migration -O misc -B "disabled-$cli" devel/true >"$work/disabled-$cli"
     grep -q 'HTML UI updates are disabled by HTML_JSON_UPDATE_INTERVAL being 0' "$work/disabled-$cli"

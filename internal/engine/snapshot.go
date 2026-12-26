@@ -17,7 +17,11 @@ func (j *journal) jobContext(ctx context.Context, id int, t Task, started int64)
 	field := fmt.Sprintf("status.%02d", id)
 	origin, pkg := t.Display()
 	return context.WithValue(ctx, phaseKey{}, func(phase string) error {
-		return j.put(field, fmt.Sprintf("%s:%s:%s:%d:%d", phase, origin, pkg, started, buildClock()))
+		now := buildClock()
+		if err := j.session.Phase(t.Package, phase, j.offset(t.Package), now); err != nil {
+			return err
+		}
+		return j.put(field, fmt.Sprintf("%s:%s:%s:%d:%d", phase, origin, pkg, started, now))
 	})
 }
 
@@ -68,6 +72,13 @@ func formatSwap(devices string) string {
 
 func (j *journal) sample(parallel int) error {
 	load, swap := systemStats(min(parallel, runtime.NumCPU()))
+	elapsed, now := int64(time.Since(j.run.Started)/time.Second), buildClock()
+	if err := j.session.Sample(load, swap, elapsed, now, memoryBytes()); err != nil {
+		return err
+	}
+	if j.run.DisableJSON {
+		return nil
+	}
 	if load != "" {
 		if err := j.put("snap_loadavg", load); err != nil {
 			return err
@@ -76,10 +87,10 @@ func (j *journal) sample(parallel int) error {
 			return err
 		}
 	}
-	if err := j.put("snap_elapsed", strconv.FormatInt(int64(time.Since(j.run.Started)/time.Second), 10)); err != nil {
+	if err := j.put("snap_elapsed", strconv.FormatInt(elapsed, 10)); err != nil {
 		return err
 	}
-	return j.put("snap_now", strconv.FormatInt(buildClock(), 10))
+	return j.put("snap_now", strconv.FormatInt(now, 10))
 }
 
 // Refresh legacy JSON independently of scheduling and of the live console.
@@ -88,6 +99,10 @@ func (j *journal) sample(parallel int) error {
 func (j *journal) updates(path string, parallel int) func() {
 	c := j.run
 	c.Report = nil // Static HTML is generated at start and finish.
+	interval := c.JSONInterval
+	if interval <= 0 {
+		interval = 10 * time.Second
+	}
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -95,9 +110,9 @@ func (j *journal) updates(path string, parallel int) func() {
 			select {
 			case <-stop:
 				return
-			case <-time.After(c.JSONInterval):
-				if j.sample(parallel) == nil {
-					_ = c.reports(path)
+			case <-time.After(interval):
+				if j.sample(parallel) == nil && !c.DisableJSON {
+					_ = c.reports(path, j.db)
 				}
 			}
 		}

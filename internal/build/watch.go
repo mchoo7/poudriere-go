@@ -8,9 +8,8 @@ import (
 	"strings"
 )
 
-// Revision checks directory entries and small metadata, never the contents
-// of the port lists. A history view watches membership and the active build
-// of each master. No background poller is needed when nobody is connected.
+// Revision uses one transaction cursor per master for indexed views.
+// Legacy trees have no cursor and still need file timestamps.
 func (s *Store) Revision(master, name string) (uint64, error) {
 	h := fnv.New64a()
 	stamp := func(r *os.Root, file string) {
@@ -40,36 +39,50 @@ func (s *Store) Revision(master, name string) (uint64, error) {
 		}
 		return h.Sum64(), nil
 	}
-	watch := func(m string) error {
-		r, err := dir(s.root, m)
-		if err != nil {
-			return err
-		}
-		defer r.Close()
-		b := resolve(r, "latest")
-		fmt.Fprintf(h, "%q %q\n", m, b)
-		stamp(r, ".")
-		if b != "" {
-			for _, k := range categories {
-				stamp(r, b+"/.poudriere.stats_"+k)
-				stamp(r, b+"/.poudriere.ports."+k)
-			}
-			stamp(r, b+"/.data.mini.json")
-			stamp(r, b+"/.poudriere.status")
-		}
-		return nil
-	}
 	if master != "" {
-		err := watch(master)
-		return h.Sum64(), err
+		return s.masterRevision(master)
 	}
-	entries, err := fs.ReadDir(s.root.FS(), ".")
+	names, err := s.masters()
 	if err != nil {
 		return 0, err
 	}
-	for _, e := range entries {
-		if e.IsDir() && Valid(e.Name()) {
-			_ = watch(e.Name())
+	revisions := make([]uint64, len(names))
+	parallelMasters(names, func(i int, name string) { revisions[i], _ = s.masterRevision(name) })
+	for i, name := range names {
+		fmt.Fprintf(h, "%q %d\n", name, revisions[i])
+	}
+	return h.Sum64(), nil
+}
+
+func (s *Store) masterRevision(master string) (uint64, error) {
+	r, err := dir(s.root, master)
+	if err != nil {
+		return 0, err
+	}
+	defer r.Close()
+	h := fnv.New64a()
+	// The alias remains externally switchable, including by logclean.
+	latest := resolve(r, "latest")
+	fmt.Fprintf(h, "%q %q\n", master, latest)
+	if db := s.reader(master); db != nil {
+		if tx, err := db.Begin(); err == nil {
+			var revision int64
+			if tx.QueryRow("SELECT revision FROM history_state").Scan(&revision) == nil {
+				fmt.Fprintf(h, "db %d\n", revision)
+				if s.covered(master, r, tx) {
+					tx.Rollback()
+					return h.Sum64(), nil
+				}
+			}
+			tx.Rollback()
+		}
+	}
+	if st, e := r.Stat("."); e == nil {
+		fmt.Fprintln(h, st.ModTime().UnixNano())
+	}
+	if latest != "" {
+		if rev, e := s.Revision(master, latest); e == nil {
+			fmt.Fprintln(h, rev)
 		}
 	}
 	return h.Sum64(), nil

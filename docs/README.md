@@ -8,14 +8,19 @@ can also display logs from existing Poudriere builds.
 | --- | --- |
 | Configure a jail, build packages or resume a build | [Building packages](builds.md) |
 | View logs, export a report or query the HTTP API | [Web console](web.md) |
-| Understand the scheduler, storage and process boundaries | [Architecture](architecture.md) |
+| Back up builds or understand what survives an interruption | [SQLite storage and recovery](sqlite.md) |
+| Understand the scheduler and process boundaries | [Architecture](architecture.md) |
 | Check an installation or compare it with the original | [Testing](testing.md) |
 
 ## Build from source
 
 Run these commands from the repository root. Use Go 1.25 or newer, a C
 compiler and FreeBSD make, bmake or GNU Make. The build includes
-[libucl and cpdup](../external/README.md) and embeds the web assets.
+[libucl and cpdup](../external/README.md), embeds SQLite through the
+pinned `go-sqlite3` module and includes the web assets. The first build
+downloads the Go module. For an offline build, populate the module cache
+with `go mod download` first. No SQLite package or service is needed at
+runtime.
 
 ```sh
 make

@@ -17,6 +17,7 @@ import (
 
 	"poudriere/internal/build"
 	"poudriere/internal/config"
+	"poudriere/internal/storage"
 )
 
 func cleanLogs(ctx context.Context, c config.Settings, f flags, rest []string) error {
@@ -71,6 +72,29 @@ func cleanLogs(ctx context.Context, c config.Settings, f flags, rest []string) e
 		}
 	}
 	message(start, "Acquiring logclean lock... done")
+	recovered := map[string]bool{}
+	if !f.has('n') {
+		pending, err := store.PendingCleanup()
+		if err != nil {
+			return err
+		}
+		for _, master := range pending {
+			file, err := r.OpenFile(master+"/.build.lock", os.O_RDWR|syscall.O_NOFOLLOW, 0)
+			if err != nil {
+				return err
+			}
+			defer file.Close()
+			if err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			if err = recoverLogCleanup(root, master); err != nil {
+				return err
+			}
+			recovered[master] = true
+		}
+	}
 	reason := "all builds"
 	if f.has('N') {
 		reason = fmt.Sprintf("builds over max of %d", keep)
@@ -113,6 +137,10 @@ func cleanLogs(ctx context.Context, c config.Settings, f flags, rest []string) e
 	message(start, "Acquiring latest-per-pkg lock... done")
 	var locked []string
 	for _, master := range slices.Sorted(maps.Keys(remove)) {
+		if recovered[master] {
+			locked = append(locked, master)
+			continue
+		}
 		mode := os.O_RDONLY | syscall.O_NOFOLLOW
 		if !f.has('n') {
 			mode = os.O_CREATE | os.O_RDWR | syscall.O_NOFOLLOW
@@ -163,9 +191,15 @@ func cleanLogs(ctx context.Context, c config.Settings, f flags, rest []string) e
 			message(start, "[Dry Run] Would %s...", action)
 		}
 	}
-	if !del {
+	if !del && len(recovered) == 0 {
 		return nil
 	}
+	if del {
+		for _, master := range masters {
+			recovered[master] = true
+		}
+	}
+	masters = slices.Sorted(maps.Keys(recovered))
 	for _, master := range masters {
 		if err = repairLogIndex(ctx, r, store, master); err != nil {
 			return err
@@ -183,6 +217,20 @@ func cleanLogs(ctx context.Context, c config.Settings, f flags, rest []string) e
 	}
 	message(start, "Rebuilding HTML JSON for top-level... done")
 	return nil
+}
+
+func recoverLogCleanup(root, master string) error {
+	parent, err := os.OpenRoot(filepath.Join(root, master))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	db, err := storage.Open(root, master, true)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return build.ReconcileCleanup(db, parent)
 }
 
 func humanSize(size int64) string {

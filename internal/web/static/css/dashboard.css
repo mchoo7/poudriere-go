@@ -52,3 +52,8 @@
         & td:last-child{display:none}
     }
 }
+.summary details{margin-top:14px}
+.summary summary{cursor:pointer;color:var(--secondary);font-size:13px}
+.summary details p{margin:12px 0}
+#live-summary{display:contents}
+@media(max-width:480px){nav{gap:14px;font-size:13px}nav a .icon{display:none}}

@@ -1,8 +1,15 @@
 {{define "log"}}
 <h1>{{.File}}</h1>
+{{if .Phases}}<details>
+<summary>Build attempts and phases</summary>
+<div class="scroll"><table><thead><tr><th>Attempt</th><th>Result</th><th>Phase</th><th>Seconds</th></tr></thead>
+<tbody>{{range .Phases}}<tr><td><a href="/data/{{$.Master}}/{{$.Name}}/logs/{{$.File}}?attempt={{.Attempt}}">{{.Attempt}}</a></td><td>{{.State}}</td>
+<td><a href="/data/{{$.Master}}/{{$.Name}}/logs/{{$.File}}?phase={{.ID}}">{{.Phase}}</a></td>
+<td>{{.Seconds}}</td></tr>{{end}}</tbody></table></div></details>{{end}}
 <section class="terminal">
 <div class="section-head"><h2>Build log</h2>
 <div class="actions"><label hidden id="follow-control"><input type="checkbox" id="follow" checked> Follow</label>
+{{if .Phases}}<a class="button" href="/data/{{.Master}}/{{.Name}}/logs/{{.File}}?attempt=latest">Latest attempt</a>{{end}}
 <a class="button" href="/data/{{.Master}}/{{.Name}}/logs/{{.File}}">Full log</a></div></div>
 <pre id="log" tabindex="0">{{.Log}}</pre>
 </section>{{end}}

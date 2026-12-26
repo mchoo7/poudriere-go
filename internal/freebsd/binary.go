@@ -94,6 +94,7 @@ func (p *Pool) remotePackage(ctx context.Context, id int, t engine.Task, out io.
 				}
 			}
 		}
+		w.captureManifests(ctx, name, t)
 		return nil
 	})
 }

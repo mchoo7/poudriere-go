@@ -11,17 +11,23 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"poudriere/internal/build"
 	"poudriere/internal/engine"
+	"poudriere/internal/storage"
 )
 
 // Repository isolates a native build from previously published packages.
 // Its lock covers planning, workers and publication. Only the generation
 // directory, never the lock, cache records or .latest, is mounted writable.
 type Repository struct {
+	manifests                    *sync.Map // package name -> manifest collected inside its builder jail
+	stagedToken                  string
+	db                           *storage.DB
+	logRoot, master, repoID      string
 	Original                     *engine.LegacyBuild
 	migration                    *migration
 	created                      bool
@@ -112,7 +118,11 @@ func (p *Pool) Repository(ctx context.Context, name string, dry bool) (*Reposito
 	if p.layout == nil {
 		return nil, nil
 	}
-	r, err := openRepository(p.layout.Packages, name, dry)
+	logRoot, master := filepath.Join(p.layout.Settings.Data, "logs", "bulk"), p.Selectors.Master()
+	if p.layout.Settings.Data == "" {
+		logRoot, master = p.layout.Packages, "repository"
+	}
+	r, err := repositoryAt(p.layout.Packages, name, dry, logRoot, master)
 	if err == nil {
 		r.jailVersion = p.layout.JailVersion
 		r.keepGenerations = p.layout.Settings.KeepGenerations
@@ -137,6 +147,9 @@ func (p *Pool) Repository(ctx context.Context, name string, dry bool) (*Reposito
 }
 
 func openRepository(root, name string, dry bool) (*Repository, error) {
+	return repositoryAt(root, name, dry, root, "repository")
+}
+func repositoryAt(root, name string, dry bool, logRoot, master string) (*Repository, error) {
 	if !build.Valid(name) {
 		return nil, errors.New("invalid generation name")
 	}
@@ -148,13 +161,13 @@ func openRepository(root, name string, dry bool) (*Repository, error) {
 		lock.Close()
 		return nil, fmt.Errorf("lock package repository: %w", err)
 	}
+	r := &Repository{manifests: new(sync.Map), logRoot: logRoot, master: master, repoID: root, CheckDeps: true, root: root, lock: lock, generation: ".real_" + name, current: map[string]record{}}
 	ok := false
 	defer func() {
 		if !ok {
-			lock.Close()
+			r.Close()
 		}
 	}()
-	r := &Repository{CheckDeps: true, root: root, lock: lock, generation: ".real_" + name, current: map[string]record{}}
 	r.dir = filepath.Join(root, r.generation)
 	r.state = filepath.Join(root, ".cache_"+name)
 	if latest, _ := os.Readlink(filepath.Join(root, ".latest")); !dry && latest == r.generation {
@@ -164,15 +177,41 @@ func openRepository(root, name string, dry bool) (*Repository, error) {
 		ok = true
 		return r, nil
 	}
-	if err := os.Mkdir(r.dir, 0755); err == nil {
-		r.created = true
-	} else {
-		if !os.IsExist(err) {
+	if st, err := os.Lstat(r.dir); os.IsNotExist(err) {
+		if err = r.createGeneration(); err != nil {
 			return nil, err
+		}
+	} else {
+		if err != nil {
+			return nil, err
+		}
+		if !st.IsDir() {
+			return nil, fmt.Errorf("unsafe generation path %q", r.dir)
 		}
 		_, recordErr := os.Lstat(filepath.Join(root, ".records_"+name))
 		st, cacheErr := os.Lstat(r.state)
-		if !os.IsNotExist(recordErr) || cacheErr != nil || !st.Mode().IsRegular() {
+		if recordErr == nil {
+			// A crash before the atomic switch can leave a prepared receipt.
+			// Never resume a published or unrecognized generation.
+			var key receipt
+			data, e := os.ReadFile(filepath.Join(root, ".records_"+name))
+			if e == nil && json.Unmarshal(data, &key) == nil && key.Token != "" {
+				db, e := storage.Open(logRoot, master, false)
+				if e == nil {
+					var state string
+					e = db.QueryRow("SELECT state FROM repository_generations WHERE token=? AND repository=? AND name=?", key.Token, root, r.generation).Scan(&state)
+					db.Close()
+					if e == nil && state == "publishing" {
+						recordErr = os.ErrNotExist
+					}
+				}
+			}
+		}
+		if os.IsNotExist(recordErr) && os.IsNotExist(cacheErr) {
+			if err = r.restartPreparation(); err != nil {
+				return nil, err
+			}
+		} else if !os.IsNotExist(recordErr) || cacheErr != nil || !st.Mode().IsRegular() {
 			return nil, fmt.Errorf("repository generation %q exists and is not resumable", name)
 		}
 	}
@@ -183,7 +222,12 @@ func openRepository(root, name string, dry bool) (*Repository, error) {
 	return r, nil
 }
 
-func (r *Repository) Close() error { return r.lock.Close() }
+func (r *Repository) Close() error {
+	if r.db != nil {
+		return errors.Join(r.db.Close(), r.lock.Close())
+	}
+	return r.lock.Close()
+}
 func (r *Repository) Path() string { return r.dir }
 
 func (p *Pool) LatestRepository() (string, error) {
@@ -205,6 +249,7 @@ func (p *Pool) LatestRepository() (string, error) {
 
 func (p *Pool) UseRepository(r *Repository) {
 	p.checks = r.checks
+	p.outputs = r
 	if p.checks != nil {
 		p.checks.runtime = map[string][]string{}
 		for _, task := range p.tasks {
@@ -285,6 +330,48 @@ func (r *Repository) Prepare(g *engine.Graph, force map[string]bool, clean, dry 
 	return pending.Trim(g)
 }
 
+// Apply the same comparison to a published package and to its staged
+// copy on resume. The copy retains the original producer's metadata.
+func (r *Repository) reusable(prev record, t engine.Task) bool {
+	if prev.Digest == "" || t.Ignore != "" || r.Testport && t.Test {
+		return false
+	}
+	if r.checkOptions && !slices.Equal(prev.Task.Options, t.Options) {
+		return false
+	}
+	if prev.Versionless && (r.checks == nil || !alignDependencies(&prev.Task, t)) {
+		return false
+	}
+	if t.Prefix != "" || !r.CheckDeps {
+		prev.Task.Deps = t.Deps
+	}
+	if !r.CheckDeps {
+		prev.Task.Runtime = t.Runtime
+		prev.Task.RuntimeOrigins = t.RuntimeOrigins
+	}
+	// Bulk -t applies QA to new builds. Only testport always retests.
+	prev.Task.Test = t.Test
+	return engine.SameTask(prev.Task, t)
+}
+
+// Carried packages include unqueued ports that never appear in job_outputs.
+// Their saved digests must still agree before resuming or publishing.
+func (r *Repository) verifyCarried() error {
+	for name, rec := range r.current {
+		if !build.Valid(name) || rec.Task.Package != name {
+			return errors.New("invalid saved package name")
+		}
+		sum, err := digest(r.dir, name, io.Discard)
+		if err != nil {
+			return fmt.Errorf("verify staged package %s: %w", name, err)
+		}
+		if rec.Digest == "" || sum != rec.Digest {
+			return fmt.Errorf("staged package changed for %s, use another -B name", name)
+		}
+	}
+	return nil
+}
+
 func (r *Repository) prepare(g *engine.Graph, force map[string]bool, clean, dry bool) (*engine.Graph, error) {
 	if _, err := os.Stat(r.state); err == nil {
 		if changed, e := r.changedJail(r.dir); e != nil {
@@ -297,15 +384,9 @@ func (r *Repository) prepare(g *engine.Graph, force map[string]bool, clean, dry 
 		if err != nil {
 			return nil, err
 		}
-		var saved resumePlan
-		if err = json.Unmarshal(data, &saved); err != nil {
-			return nil, errors.New("invalid saved repository plan")
-		}
-		if saved.Records == nil {
-			// Earlier native builds persisted the raw package map.
-			if err = json.Unmarshal(data, &saved.Records); err != nil || saved.Records == nil {
-				return nil, errors.New("invalid saved repository plan")
-			}
+		saved, err := r.load(data, true)
+		if err != nil {
+			return nil, err
 		}
 		r.current, r.migration = saved.Records, saved.Migration
 		if err = r.checkMigration(); err != nil {
@@ -321,17 +402,19 @@ func (r *Repository) prepare(g *engine.Graph, force map[string]bool, clean, dry 
 				}
 			}
 		}
-		for name, rec := range r.current {
-			if !build.Valid(name) || rec.Task.Package != name {
-				return nil, errors.New("invalid saved package name")
-			}
+		if err = r.verifyCarried(); err != nil {
+			return nil, err
 		}
 		return g.Incremental(func(t engine.Task) bool {
-			prev, ok := r.current[t.Package]
-			if !ok || t.Test || prev.Digest == "" || !engine.SameTask(t, prev.Task) {
+			if !r.reusable(r.current[t.Package], t) {
 				return false
 			}
-			return cachedGroup(r.dir, t, r.current)
+			for _, name := range t.Archives() {
+				if _, ok := r.current[name]; !ok {
+					return false
+				}
+			}
+			return true
 		}, r.SkipRecursive)
 	} else if !os.IsNotExist(err) {
 		return nil, err
@@ -380,6 +463,11 @@ func (r *Repository) prepare(g *engine.Graph, force map[string]bool, clean, dry 
 			r.checks.records = r.previous
 		}
 		for _, t := range g.Tasks() {
+			if r.Testport && t.Test {
+				// The old target remains published, even when the private
+				// test uses different options.
+				continue
+			}
 			rec, found := r.previous[t.Package]
 			if found && r.checkOptions && !slices.Equal(rec.Task.Options, t.Options) {
 				if r.Message != nil {
@@ -465,27 +553,8 @@ func (r *Repository) prepare(g *engine.Graph, force map[string]bool, clean, dry 
 				return false
 			}
 		}
-		prev, ok := r.previous[t.Package]
 		origin, _, _ := strings.Cut(t.Origin, "@")
-		if prev.Versionless && r.checks == nil {
-			return false
-		}
-		if prev.Versionless {
-			if !alignDependencies(&prev.Task, t) {
-				return false
-			}
-		}
-		if t.Prefix != "" || !r.CheckDeps {
-			prev.Task.Deps = t.Deps
-		}
-		if !r.CheckDeps {
-			prev.Task.Runtime = t.Runtime
-			prev.Task.RuntimeOrigins = t.RuntimeOrigins
-		}
-		// Bulk -t enables QA for newly built packages. Only testport
-		// always retests its target, even when a valid archive exists.
-		prev.Task.Test = t.Test
-		if !ok || prev.Digest == "" || r.Testport && t.Test || t.Ignore != "" || force[origin] || force[t.Origin] || force[origin+"@all"] || matchesBase(r.Force, t.Package) || !engine.SameTask(prev.Task, t) {
+		if force[origin] || force[t.Origin] || force[origin+"@all"] || matchesBase(r.Force, t.Package) || !r.reusable(r.previous[t.Package], t) {
 			return false
 		}
 		if r.checks != nil {
@@ -502,20 +571,29 @@ func (r *Repository) prepare(g *engine.Graph, force map[string]bool, clean, dry 
 				}
 			}
 		}
+		archives := t.Archives()
 		if dry {
-			return cachedGroup(prior, t, r.previous)
+			// A rejected build tool can still disappear during Trim. Only
+			// count archives that passed the same checks as a real build.
+			if !cachedGroup(prior, t, r.previous) {
+				return false
+			}
+			for _, name := range archives {
+				r.current[name] = r.previous[name]
+			}
+			return true
 		}
-		for _, name := range t.Archives() {
+		for _, name := range archives {
 			entry, has := r.previous[name]
 			if !has || entry.Digest == "" {
 				return false
 			}
 		}
 		var valid bool
-		for _, name := range t.Archives() {
+		for _, name := range archives {
 			valid, copyErr = r.copyPackage(prior, r.previous[name])
 			if !valid || copyErr != nil {
-				for _, copied := range t.Archives() {
+				for _, copied := range archives {
 					if copied == name {
 						break
 					}
@@ -544,7 +622,11 @@ func (r *Repository) prepare(g *engine.Graph, force map[string]bool, clean, dry 
 
 func (r *Repository) copyPackage(prior string, prev record) (bool, error) {
 	all := filepath.Join(r.dir, "All")
-	if err := os.MkdirAll(all, 0755); err != nil {
+	if err := os.Mkdir(all, 0755); err == nil {
+		if err = syncDirectory(r.dir); err != nil {
+			return false, err
+		}
+	} else if !os.IsExist(err) {
 		return false, err
 	}
 	if real, err := realDir(all); err != nil || real != all {
@@ -556,7 +638,9 @@ func (r *Repository) copyPackage(prior string, prev record) (bool, error) {
 	}
 	defer os.Remove(f.Name())
 	sum, e := archiveDigest(prior, prev.Task.Package, prev.suffix(), f)
-	err = f.Chmod(0644)
+	if e == nil {
+		err = errors.Join(f.Chmod(0644), f.Sync())
+	}
 	if e := f.Close(); err == nil {
 		err = e
 	}
@@ -571,6 +655,9 @@ func (r *Repository) copyPackage(prior string, prev record) (bool, error) {
 	}
 	file := prev.Task.Package + ".pkg"
 	if err := os.Rename(f.Name(), filepath.Join(all, file)); err != nil {
+		return false, err
+	}
+	if err := syncDirectory(all); err != nil {
 		return false, err
 	}
 	if prev.Task.Origin == "ports-mgmt/pkg" || prev.Task.Origin == "ports-mgmt/pkg-devel" || prev.Task.Origin == "" && pkgName.MatchString(file) {
@@ -589,28 +676,24 @@ func (r *Repository) copyPackage(prior string, prev record) (bool, error) {
 	return true, nil
 }
 
-func (r *Repository) save(path string) error {
-	f, err := os.CreateTemp(r.root, ".state-*")
-	if err != nil {
+func (r *Repository) Publish(ctx context.Context, g *engine.Graph, built map[string]bool) error {
+	if _, err := r.database(); err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
-	var data any = r.current
-	if path == r.state {
-		data = resumePlan{Records: r.current, Migration: r.migration}
-	}
-	err = json.NewEncoder(f).Encode(data)
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
+	if err := r.publish(ctx, g, built); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	return r.published()
 }
 
-func (r *Repository) Publish(ctx context.Context, g *engine.Graph, built map[string]bool) error {
+func (r *Repository) publish(ctx context.Context, g *engine.Graph, built map[string]bool) error {
+	if err := r.finishPreparation(); err != nil {
+		return err
+	}
 	if err := r.checkMigration(); err != nil {
+		return err
+	}
+	if err := r.verifyCarried(); err != nil {
 		return err
 	}
 	for _, t := range g.Tasks() {
@@ -624,14 +707,14 @@ func (r *Repository) Publish(ctx context.Context, g *engine.Graph, built map[str
 			continue
 		}
 		for _, name := range t.Archives() {
-			sum, err := digest(r.dir, name, io.Discard)
-			if err != nil {
-				return err
-			}
 			archive := t
 			archive.Package = name
-			rec := r.current[name]
-			if rec.Digest != sum {
+			rec, carried := r.current[name]
+			if !carried {
+				sum, err := digest(r.dir, name, io.Discard)
+				if err != nil {
+					return err
+				}
 				rec = record{Digest: sum, Versionless: r.checks != nil && len(t.Runtime) > 0}
 				if r.checks != nil && r.previous[name].Digest == sum {
 					rec = r.previous[name]
@@ -640,6 +723,20 @@ func (r *Repository) Publish(ctx context.Context, g *engine.Graph, built map[str
 			rec.Task = archive
 			r.current[name] = rec
 		}
+	}
+	// A file left by an abandoned worker is not part of the inventory.
+	// Do not expose an unverified package through .latest or the indexes.
+	files, err := os.ReadDir(filepath.Join(r.dir, "All"))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, file := range files {
+		if name, ok := archiveName(file.Name()); ok && (file.Name() != name+".pkg" || r.current[name].Digest == "") {
+			return fmt.Errorf("unexpected staged package %s", file.Name())
+		}
+	}
+	if err := r.syncGeneration(); err != nil {
+		return err
 	}
 	prior, err := r.prior()
 	if err != nil {
@@ -704,6 +801,18 @@ func (r *Repository) expire() error {
 		if !ok || !build.Valid(n) || !entry.Type().IsRegular() || ".real_"+n == r.generation {
 			continue
 		}
+		// A receipt can predate the .latest switch. Keep unpublished
+		// generations resumable even when another build finishes first.
+		if r.db != nil {
+			var pending bool
+			err := r.db.QueryRow("SELECT EXISTS(SELECT 1 FROM repository_generations WHERE repository=? AND name=? AND state='publishing')", r.repoID, ".real_"+n).Scan(&pending)
+			if err != nil {
+				return err
+			}
+			if pending {
+				continue
+			}
+		}
 		st, err := entry.Info()
 		if err != nil {
 			return err
@@ -718,6 +827,11 @@ func (r *Repository) expire() error {
 	for _, item := range old[min(len(old), r.keepGenerations-1):] {
 		if err = os.RemoveAll(filepath.Join(r.root, ".real_"+item.name)); err != nil {
 			return err
+		}
+		if r.db != nil {
+			if _, err = r.db.Exec("DELETE FROM repository_generations WHERE repository=? AND name=?", r.repoID, ".real_"+item.name); err != nil {
+				return err
+			}
 		}
 		for _, prefix := range []string{".cache_", ".records_"} {
 			if err = os.Remove(filepath.Join(r.root, prefix+item.name)); err != nil && !os.IsNotExist(err) {
@@ -742,9 +856,11 @@ func (r *Repository) inventory(prior string) (map[string]record, error) {
 	}
 	data, e := os.ReadFile(filepath.Join(r.root, records))
 	if e == nil {
-		if e = json.Unmarshal(data, &rec); e != nil {
-			return nil, e
+		saved, err := r.load(data, false)
+		if err != nil {
+			return nil, err
 		}
+		rec = saved.Records
 	} else if !os.IsNotExist(e) {
 		return nil, e
 	}
@@ -1110,11 +1226,11 @@ func (r *Repository) stageIdentity(buildName, version string) error {
 			return err
 		}
 		_, err = fmt.Fprintln(f, value)
-		if e := errors.Join(err, f.Close()); e != nil {
+		if e := errors.Join(err, f.Sync(), f.Close()); e != nil {
 			return e
 		}
 	}
-	return nil
+	return syncDirectory(r.dir)
 }
 
 func prettyOptions(options []string) string {

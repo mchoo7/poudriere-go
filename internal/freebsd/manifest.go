@@ -48,14 +48,7 @@ func (p *Pool) importManifests(ctx context.Context, prior string, records map[st
 				continue // opaque archives may be preserved but never reused
 			}
 			rec.Libraries = &m.libraryInfo
-			// A library-only dependency can be absent from the compact
-			// manifest. Preserve the build mode recorded by the worker.
-			rec.Versionless = rec.Versionless && len(m.Deps) == 0
-			for _, d := range m.Deps {
-				if d.Version == "" || d.Version == "(null)" {
-					rec.Versionless = true
-				}
-			}
+			rec.Versionless = m.versionless(rec.Versionless)
 			if rec.Task.Origin != "" {
 				records[pkg] = rec
 				continue
@@ -215,5 +208,29 @@ func (r *Repository) adopt(t engine.Task) {
 		rec.Task = t
 		rec.Task.Package = pkg
 		r.previous[pkg] = rec
+	}
+}
+
+// Library-only dependencies can be absent from the compact manifest.
+func (m manifest) versionless(fallback bool) bool {
+	if len(m.Deps) == 0 {
+		return fallback
+	}
+	for _, d := range m.Deps {
+		if d.Version == "" || d.Version == "(null)" {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Pool) captureManifests(ctx context.Context, jail string, t engine.Task) {
+	if p.outputs == nil || p.outputs.manifests == nil || p.Testport && t.Test || t.Prefix == "" {
+		return
+	}
+	for _, pkg := range t.Archives() {
+		if m, ok := p.readManifest(ctx, jail, pkg, ".pkg"); ok {
+			p.outputs.manifests.Store(pkg, m)
+		}
 	}
 }

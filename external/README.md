@@ -13,6 +13,12 @@ Poudriere looks for `cpdup` in `libexec/poudriere` under the installation
 prefix, then in system directories and finally in the caller's `PATH`.
 Only absolute directories are searched.
 
+The Go module [go-sqlite3](https://github.com/mattn/go-sqlite3) supplies
+the SQLite amalgamation through cgo. Its version and checksum are in
+`go.mod` and `go.sum`. This keeps the build independent of FreeBSD private
+libraries. Refresh the [driver license](go-sqlite3.LICENSE) when updating
+the module.
+
 ## Updating the imports
 
 Keep local integration changes in the adapter and build script. When

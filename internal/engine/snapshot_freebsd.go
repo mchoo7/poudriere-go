@@ -26,3 +26,11 @@ func systemStats(parallel int) (string, string) {
 	swap, _ := exec.CommandContext(ctx, "/usr/sbin/swapinfo", "-k").Output()
 	return formatLoad(string(load), parallel), formatSwap(string(swap))
 }
+
+func memoryBytes() int64 {
+	pages, err := syscall.SysctlUint32("vm.stats.vm.v_active_count")
+	if err != nil {
+		return 0
+	}
+	return int64(pages) * int64(syscall.Getpagesize())
+}

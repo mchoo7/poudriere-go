@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"poudriere/internal/build"
+	"poudriere/internal/storage"
 )
 
 // LegacyBuild is a snapshot of the shell engine's terminal results. Package
@@ -20,6 +21,7 @@ import (
 type LegacyBuild struct {
 	Started int64
 	Results map[string]Outcome
+	order   []string
 }
 
 // Legacy reads the previous results before repository selection. Execute
@@ -55,6 +57,18 @@ func (c Run) Legacy(g *Graph) (*LegacyBuild, error) {
 		return nil, err
 	}
 	defer r.Close()
+	if _, err = r.Lstat(storage.Marker); err == nil {
+		return nil, nil
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	if _, err = r.Lstat(pendingMarker); err == nil {
+		if _, err = r.Lstat(".poudriere.mastername"); os.IsNotExist(err) {
+			return nil, nil
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
 	if _, err = r.Lstat(".plan.json"); err == nil {
 		return nil, nil
 	} else if !os.IsNotExist(err) {
@@ -128,7 +142,7 @@ func readLegacy(r *os.Root, c Run, master string, g *Graph) (*LegacyBuild, error
 		_, pkg := t.Display()
 		owners[pkg] = key
 	}
-	out := &LegacyBuild{epoch, make(map[string]Outcome)}
+	out := &LegacyBuild{Started: epoch, Results: make(map[string]Outcome)}
 	for _, kind := range []string{"built", "failed", "skipped", "ignored", "fetched", "inspected"} {
 		f, err := legacyFile(r, "ports."+kind)
 		if os.IsNotExist(err) && kind != "built" {
@@ -186,7 +200,9 @@ func (b *LegacyBuild) readOutcomes(f io.Reader, kind string, g *Graph, owners ma
 			}
 			o.Detail = blocker
 		}
-		if old, ok := b.Results[key]; ok && old != o {
+		if old, ok := b.Results[key]; !ok {
+			b.order = append(b.order, key)
+		} else if old != o {
 			return fmt.Errorf("conflicting original results for %s", pkg)
 		}
 		b.Results[key] = o

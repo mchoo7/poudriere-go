@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -77,19 +78,28 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		}
 		return ctl.Flush()
 	}
-	var revision uint64
+	var revision string
+	var watch func() (snapshot, error)
+	if file == "" {
+		var stop func()
+		watch, stop = s.subscribe(master, name)
+		defer stop()
+	}
 	var previous os.FileInfo
 	var offset int64
 	var last string
 	poll := func(first bool) error {
 		if file == "" {
-			next, err := s.store.Revision(master, name)
+			next, err := watch()
 			if err != nil {
 				return err
 			}
-			if first || revision != next {
-				revision = next
-				return send("snapshot", map[string]string{"revision": fmt.Sprintf("%x", next)})
+			if first || revision != next.Revision {
+				revision = next.Revision
+				if first {
+					next.Changed = nil
+				}
+				return send("snapshot", next)
 			}
 			return nil
 		}
@@ -153,6 +163,66 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			if err := send("heartbeat", nil); err != nil {
 				return
 			}
+		}
+	}
+}
+
+// Active connections for the same stream share the revision query.
+// Log cursors remain per connection since tails can diverge.
+type snapshot struct {
+	Revision string   `json:"revision"`
+	Changed  []string `json:"changed,omitempty"`
+}
+
+type watcher struct {
+	mu      sync.Mutex
+	users   int
+	checked time.Time
+	last    snapshot
+	event   int64
+	err     error
+}
+
+type streamKey struct{ master, name string }
+
+func (s *Server) subscribe(master, name string) (func() (snapshot, error), func()) {
+	k := streamKey{master, name}
+	s.mu.Lock()
+	if s.watchers == nil {
+		s.watchers = map[streamKey]*watcher{}
+	}
+	w := s.watchers[k]
+	if w == nil {
+		w = &watcher{}
+		s.watchers[k] = w
+	}
+	w.users++
+	s.mu.Unlock()
+	poll := func() (snapshot, error) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if time.Since(w.checked) < s.interval/2 {
+			return w.last, w.err
+		}
+		w.checked = time.Now()
+		if id, changed, ok := s.store.Changes(master, name, w.event); ok {
+			w.last = snapshot{Revision: fmt.Sprintf("db-%x", id), Changed: changed}
+			w.err = nil
+			w.event = id
+		} else {
+			rev, err := s.store.Revision(master, name)
+			w.last = snapshot{Revision: fmt.Sprintf("%x", rev)}
+			w.err = err
+			w.event = 0
+		}
+		return w.last, w.err
+	}
+	return poll, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		w.users--
+		if w.users == 0 {
+			delete(s.watchers, k)
 		}
 	}
 }

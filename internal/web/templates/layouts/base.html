@@ -19,6 +19,7 @@
 <nav aria-label="Main">
 <a href="/" {{if eq .Kind "overview"}}aria-current="page"{{end}}>{{template "icon" "grid"}}Overview</a>
 <a href="/history" {{if eq .Kind "history"}}aria-current="page"{{end}}>{{template "icon" "history"}}Build history</a>
+<a href="/trends" {{if eq .Kind "trends"}}aria-current="page"{{end}}>Port trends</a>
 </nav>
 <div class="actions"><span class="connection" id="connection" role="status">Snapshot</span>
 <button hidden type="button" id="theme" aria-label="Toggle color theme" title="Toggle color theme">{{template "icon" "moon"}}{{template "icon" "sun"}}</button></div>
@@ -32,6 +33,7 @@
 {{end}}
 {{if eq .Kind "build"}}{{template "build" .}}
 {{else if eq .Kind "log"}}{{template "log" .}}
+{{else if eq .Kind "trends"}}{{template "trends" .}}
 {{else}}{{template "history" .}}{{end}}
 </main>
 </body></html>{{end}}

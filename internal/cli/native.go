@@ -415,6 +415,7 @@ func native(ctx context.Context, o config.Options, cmd string, args, names []str
 	run := engine.Run{Exclusive: cfg.Exclusive, Boost: cfg.Boost, TimestampLogs: cfg.TimestampLogs, Root: filepath.Join(cfg.Data, "logs", "bulk"), Jail: b.Jail, Tree: b.Tree, Set: b.Set, Name: b.name, Workers: n}
 	run.JSONInterval, run.DisableJSON, run.Started = cfg.JSONInterval, cfg.JSONInterval == 0, b.started
 	if auto {
+		run.RecoverPublication = pool.RecoverPublication
 		if err = run.Recover(b.Master()); err != nil {
 			return 1, err
 		}
@@ -450,7 +451,7 @@ func native(ctx context.Context, o config.Options, cmd string, args, names []str
 	return code, err
 }
 
-func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg config.Settings, cmd string, auto bool, run engine.Run) (int, error) {
+func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg config.Settings, cmd string, auto bool, run engine.Run) (code int, resultErr error) {
 	n := run.Workers
 	if cmd == "repo" {
 		if !auto {
@@ -498,6 +499,25 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 	run.Dry = b.dry
 	run.Overlays = b.overlays
 	run.Report = func(w io.Writer) error { return web.BuildReport(w, run.Root, b.Master(), b.name, cfg.Hosted, cfg.URL) }
+	b.Selection.SkipRecursive = b.noRecursive || cfg.SkipRecursive
+	b.Selection.Clean, b.Selection.CleanListed = b.clean, b.cleanListed
+	inputs, err := pool.BuildInputs(b.Selection)
+	if err != nil {
+		return 1, err
+	}
+	run.Inputs = inputs
+	finishPlanning, err := run.BeginPlanning()
+	if err != nil {
+		return 1, err
+	}
+	defer func() {
+		if err := finishPlanning(ctx, resultErr); err != nil {
+			resultErr = errors.Join(resultErr, err)
+			if code == 0 {
+				code = 1
+			}
+		}
+	}()
 	plan, err := pool.Plan(ctx, b.Selection)
 	if err != nil {
 		reason := "Fatal errors encountered gathering ports metadata"
@@ -522,7 +542,7 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 	if repo != nil {
 		defer repo.Close()
 		repo.DeleteUnqueued = cfg.DeleteUnqueued == "always" || cfg.DeleteUnqueued == "yes" && (b.All || b.fromList && !b.Test && !b.cleanListed)
-		repo.SkipRecursive = b.noRecursive || cfg.SkipRecursive
+		repo.SkipRecursive = b.Selection.SkipRecursive
 		repo.CheckDeps = cfg.CheckDeps
 		repo.Message = b.msg
 		repo.Original = run.Original
@@ -544,6 +564,7 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 		if err != nil {
 			return 1, err
 		}
+		repo.Describe(plan, g, &run)
 		packages = repo.Path()
 		pool.UseRepository(repo)
 	}
@@ -584,6 +605,11 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 		return pool.Hook(name, id, args...)
 	}
 
+	if repo != nil && !b.dry {
+		run.Archives = repo.Archives
+		run.DiscardOutput = repo.DiscardOutput
+		run.OutputSizes = repo.OutputSizes
+	}
 	run.SkipCommitOnFailure = !cfg.CommitOnFailure
 	run.Finalize = func(ctx context.Context, built map[string]bool) error {
 		empty := false

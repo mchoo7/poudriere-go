@@ -1,9 +1,9 @@
 #!/bin/sh
 # Exercise the HTTP console with the two inspection builds produced by
-# test-migration-freebsd.sh. Only copy the public report files.
+# test-migration-freebsd.sh. Start with a copy of the public reports.
 set -eu
 [ "$(uname -s)" = FreeBSD ] && [ "$(id -u)" = 0 ] || exit 69
-[ "$#" = 4 ] || { echo "usage: $0 executable master-directory reference-build go-build" >&2; exit 64; }
+[ "$#" = 4 ] || [ "$#" = 5 ] || { echo "usage: $0 executable master-directory reference-build go-build [state-directory]" >&2; exit 64; }
 bin=$(realpath "$1")
 logs=$(realpath "$2")
 master=${logs##*/}
@@ -69,3 +69,18 @@ for build in "$old" "$new" latest-done; do
     grep -Fq 'Inspected · 2' "$work/page"
 done
 echo "Unprivileged console, legacy JSON, build summaries and inspected package filters passed"
+if [ "$#" = 5 ]; then
+    # Repeat against a quiescent snapshot. Remove one projection from
+    # this copy so a silent fallback to the file reader fails the test.
+    state=$work/bulk/.state/$master
+    mkdir -p "$state"
+    for suffix in '' -wal -shm; do
+        install -m 0444 "$5/poudriere.db$suffix" "$state/"
+    done
+    chmod 0555 "$state"
+    rm "$dst/$new/.poudriere.ports.inspected"
+    fetch -qo "$work/indexed" "$url/api/v1/ports?mastername=$master&build=$new&status=inspected"
+    grep -Fq '"total":2' "$work/indexed"
+    grep -Fq 'no rebuild needed for shlib chase' "$work/indexed"
+    echo "Read-only SQLite console passed"
+fi
