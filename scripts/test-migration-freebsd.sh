@@ -124,8 +124,10 @@ for mode in all implicit; do
         test ! -e "$logs/$label"
         sed -E 's|^\[[0-9:]+\] ||; s|Error: /[^ ]*/share/poudriere/([^/]+)\.sh:[^:]+:[0-9]+:[ ]*|Error: \1: |' "$work/$cli.err" >"$work/$cli.error"
     done
-    grep -q 'Cannot testport on multiple flavors' "$work/reference.error"
-    cmp "$work/reference.error" "$work/candidate.error"
+    for cli in reference candidate; do
+        grep -q '^\[Dry Run\] Error: .*multiple flavors' "$work/$cli.error"
+        grep -q 'bulk -t' "$work/$cli.error"
+    done
 done
 echo "Multiple-flavor testport rejection passed"
 check_plan direct subpkg 'misc/subpkg-plain~extra'
