@@ -524,3 +524,49 @@ func TestRejectChangedOutputBeforeFlatInstall(t *testing.T) {
 		t.Fatal("live package overwritten", string(got), err)
 	}
 }
+
+func TestReuseNativeStageAcrossNames(t *testing.T) {
+	root, logs := t.TempDir(), t.TempDir()
+	g, err := engine.Plan([]engine.Task{{Package: "a-1", Origin: "devel/a", Inputs: "same"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := repositoryAt(root, "first", false, logs, "j-t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := r.Prepare(g, nil, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := engine.Run{Root: logs, Jail: "j", Tree: "t", Name: "first", Workers: 1, FullPlan: g, NoCommit: true, Archives: r.Archives}
+	r.Describe(g, pending, &run)
+	_, err = pending.Execute(t.Context(), run, func(context.Context, int, engine.Task, io.Writer) error {
+		if err := os.MkdirAll(r.dir+"/All", 0755); err != nil {
+			return err
+		}
+		return os.WriteFile(r.dir+"/All/a-1.pkg", []byte("committed"), 0644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(r.dir+"/All/uncommitted-1.pkg", []byte("unverified"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := repositoryAt(root, "second", false, logs, "j-t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	pending, err = next.Prepare(g, nil, false, false)
+	if err != nil || len(pending.Packages()) != 0 {
+		t.Fatal(pending, err)
+	}
+	files, err := os.ReadDir(next.dir + "/All")
+	if err != nil || len(files) != 1 || files[0].Name() != "a-1.pkg" {
+		t.Fatal(files, err)
+	}
+}

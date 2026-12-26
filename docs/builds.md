@@ -73,7 +73,10 @@ remain in `logs/bulk/<master>/<build>/`. Published packages default to
 - Press Ctrl+T on FreeBSD or run `poudriere status -b` to inspect active jobs.
 - To cancel a build, run `poudriere jail -k` with the same jail, tree and set.
 - To resume, repeat the build with the same `-B` name, origins, selectors
-  and settings. Use a new name for a fresh build.
+  and settings. A new name starts a separate history. With atomic repositories,
+  it can reuse verified packages from an interrupted or uncommitted build,
+  including a shell `.building` tree. Pass `-c` for a clean build.
+- `bulk -NN` leaves the repository unpublished and preserves `latest-done`.
 
 On the next native build Poudriere reclaims abandoned workers and closes
 unfinished attempts. Reusing the build name starts a new run. The coordinator

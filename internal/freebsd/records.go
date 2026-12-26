@@ -251,6 +251,10 @@ func (r *Repository) storePackages(tx *sql.Tx, generation int64) error {
 // Load an inventory in a fixed number of queries, including for large
 // dependency graphs. Legacy file inventories are still accepted.
 func (r *Repository) load(data []byte, staged bool) (resumePlan, error) {
+	return r.loadInventory(data, staged, false)
+}
+
+func (r *Repository) loadInventory(data []byte, staged, includeJobs bool) (resumePlan, error) {
 	var p resumePlan
 	var key receipt
 	if json.Unmarshal(data, &key) != nil || key.Token == "" {
@@ -287,7 +291,14 @@ func (r *Repository) load(data []byte, staged bool) (resumePlan, error) {
 			return p, err
 		}
 	}
-	rows, err := db.Query("SELECT p.id,p.pkgname,p.origin,p.abi,p.flavor,p.digest,p.inputs,p.versionless,p.libraries_known,p.attributes FROM generation_packages g JOIN packages p ON p.id=g.package_id WHERE g.generation_id=?", gen)
+	ids := "SELECT package_id FROM generation_packages WHERE generation_id=?1"
+	if includeJobs {
+		ids += ` UNION SELECT o.package_id FROM repository_generations g
+ JOIN builds b ON b.token=g.build_token JOIN jobs j ON j.build_id=b.id
+ JOIN job_outputs o ON o.job_id=j.id JOIN packages p ON p.id=o.package_id
+ WHERE g.id=?1 AND o.available=1 AND o.digest=p.digest AND o.pkgname=p.pkgname`
+	}
+	rows, err := db.Query("SELECT p.id,p.pkgname,p.origin,p.abi,p.flavor,p.digest,p.inputs,p.versionless,p.libraries_known,p.attributes FROM packages p WHERE p.id IN ("+ids+")", gen)
 	if err != nil {
 		return p, err
 	}
@@ -319,7 +330,7 @@ func (r *Repository) load(data []byte, staged bool) (resumePlan, error) {
 		"SELECT package_id,'option',value FROM package_options",
 		"SELECT package_id,kind,name FROM package_libraries",
 	} {
-		rows, err = db.Query(q+" WHERE package_id IN (SELECT package_id FROM generation_packages WHERE generation_id=?) ORDER BY package_id,ordinal", gen)
+		rows, err = db.Query(q+" WHERE package_id IN ("+ids+") ORDER BY package_id,ordinal", gen)
 		if err != nil {
 			return p, err
 		}
@@ -669,4 +680,59 @@ func (r *Repository) packageInfo(name, digest string, p *storage.Package) {
 			p.Requires, p.Provides = old.Libraries.Requires, old.Libraries.Provides
 		}
 	}
+}
+
+// Reuse an unpublished generation only until a newer repository has been
+// published. The receipt and SQLite job records, never an All/ directory
+// scan, identify the completed outputs. Normal incremental checks still
+// verify port inputs and archive digests when copying them.
+func (r *Repository) pendingInventory() (string, map[string]record, error) {
+	db := r.db
+	if db == nil {
+		var err error
+		db, err = storage.Open(r.logRoot, r.master, false)
+		if os.IsNotExist(err) {
+			return "", nil, nil
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		defer db.Close()
+	}
+	var name, token string
+	err := db.QueryRow(`SELECT g.name,g.token FROM repository_generations g
+ JOIN builds b ON b.token=g.build_token
+ WHERE g.repository=?1 AND g.flat=0 AND g.state='staged' AND g.name<>?2
+ AND b.state IN ('completed','interrupted','crashed') AND b.deleting=0
+ AND g.id>coalesce((SELECT max(id) FROM repository_generations WHERE repository=?1 AND state='published'),0)
+ ORDER BY g.id DESC LIMIT 1`, r.repoID, r.generation).Scan(&name, &token)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	buildName, ok := strings.CutPrefix(name, ".real_")
+	if !ok || !build.Valid(buildName) {
+		return "", nil, errors.New("invalid staged generation")
+	}
+	path := filepath.Join(r.root, name)
+	if dir, e := realDir(path); e != nil || dir != path {
+		return "", nil, nil
+	}
+	if marker, e := readMarker(path, ".buildname"); e != nil || marker != buildName {
+		return "", nil, nil
+	}
+	cache, err := readMarker(r.root, ".cache_"+buildName)
+	var rec receipt
+	if err != nil || json.Unmarshal([]byte(cache), &rec) != nil || rec.Token != token {
+		return "", nil, nil
+	}
+	previous := *r
+	previous.generation, previous.db = name, db
+	saved, err := previous.loadInventory([]byte(cache), true, true)
+	if err != nil {
+		return "", nil, err
+	}
+	return path, saved.Records, nil
 }

@@ -517,15 +517,30 @@ func (r *Repository) prepare(g *engine.Graph, force map[string]bool, clean, dry 
 			return nil, err
 		}
 	}
+	if !clean && !r.flat && r.migration == nil {
+		path, pending, e := r.pendingInventory()
+		if e != nil {
+			return nil, e
+		}
+		if path != "" {
+			if changed, e := r.changedJail(path); e != nil {
+				return nil, e
+			} else if !changed {
+				prior, r.previous = path, pending
+			}
+		}
+	}
 	if !clean && prior != "" && prior != r.dir {
 		if clean, err = r.changedJail(prior); err != nil {
 			return nil, err
 		}
 	}
 	if !clean && prior != "" && prior != r.dir {
-		r.previous, err = r.inventory(prior)
-		if err != nil {
-			return nil, err
+		if r.previous == nil {
+			r.previous, err = r.inventory(prior)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if r.checks != nil {
 			r.checks.prior = prior
