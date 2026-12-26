@@ -156,6 +156,19 @@ PORT
 echo Fixture >"$work/qa/misc/leaky/pkg-descr"
 printf '%s\n' share/leaky/demo '@postunexec /usr/bin/touch /usr/local/test-leak' >"$work/qa/misc/leaky/pkg-plist"
 run ports -cp qa -m null -M "$work/qa"
+# A dependency failure and a blocked target are one testport failure.
+cp -R "$work/qa/misc/leaky" "$work/qa/misc/faildep"
+sed -i '' -e 's/PORTNAME=leaky/PORTNAME=faildep/' -e '/^do-install:/a\
+	@false
+' "$work/qa/misc/faildep/Makefile"
+sed -i '' '/^NO_BUILD=/a\
+RUN_DEPENDS=faildep>0:misc/faildep
+' "$work/qa/misc/leaky/Makefile"
+rc=0
+run testport -j test -B failed-dep -O qa -o misc/leaky || rc=$?
+test "$rc" = 1
+grep -q 'faildep-1' "$logs/failed-dep/.poudriere.ports.failed"
+sed -i '' '/^RUN_DEPENDS=/d' "$work/qa/misc/leaky/Makefile"
 cat >"$work/etc/poudriere.d/test-default-poudriere.conf" <<'CONF'
 USE_TMPFS="wrkdir localbase"
 TIMESTAMP_LOGS=yes

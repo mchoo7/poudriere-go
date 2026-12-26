@@ -674,7 +674,7 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 	if lostBuilder {
 		return 70, nil
 	}
-	if cmd == "testport" && ignoredTarget && count == 0 {
+	if cmd == "testport" && (ignoredTarget || count > 0) {
 		return 1, nil
 	}
 	if count == 0 && cmd == "bulk" && b.interactive != 0 {
