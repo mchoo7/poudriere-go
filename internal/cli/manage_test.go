@@ -299,3 +299,24 @@ func TestNonInteractiveDelete(t *testing.T) {
 		}
 	}
 }
+
+func TestReplaceRelease(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "usr/bin/make", "original")
+	fixture(t, root, "obsolete", "obsolete")
+	if err := replaceRelease(t.Context(), root, "", func(p string) error {
+		fixture(t, p, "partial", "partial")
+		return nil
+	}); err == nil || field(root, "usr/bin/make") != "original" {
+		t.Fatal("failed replacement lost jail", err)
+	}
+	if err := replaceRelease(t.Context(), root, "", func(p string) error {
+		fixture(t, p, "usr/bin/make", "updated")
+		return nil
+	}); err != nil || field(root, "usr/bin/make") != "updated" {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 {
+		t.Fatal(entries, err)
+	}
+}

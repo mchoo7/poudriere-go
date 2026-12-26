@@ -100,3 +100,74 @@ func applyUpdate(target, pending string, run func(...string) error) error {
 		steps--
 	}
 }
+
+// Custom mirrors and CI snapshots are complete replacements. Stage on
+// the same filesystem so that this also works at a ZFS mountpoint.
+func replaceRelease(ctx context.Context, mnt, dataset string, install func(string) error) (err error) {
+	if real, e := filepath.EvalSymlinks(mnt); e != nil || real != mnt || mnt == "/" {
+		return errors.New("unsafe jail mountpoint")
+	}
+	if err = (managedTree{path: mnt, dataset: dataset}).checkMounts(); err != nil {
+		return err
+	}
+	old, err := os.ReadDir(mnt)
+	if err != nil {
+		return err
+	}
+	work, err := os.MkdirTemp(mnt, ".update-")
+	if err != nil {
+		return err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			err = errors.Join(err, removeManaged(context.WithoutCancel(ctx), work, ""))
+		}
+	}()
+	stage, backup := work+"/new", work+"/old"
+	for _, path := range []string{stage, backup} {
+		if err = os.Mkdir(path, 0755); err != nil {
+			return err
+		}
+	}
+	if err = install(stage); err != nil {
+		return err
+	}
+	if err = checkTree(stage, true); err != nil {
+		return err
+	}
+	next, err := os.ReadDir(stage)
+	if err != nil {
+		return err
+	}
+	type move struct{ src, dst string }
+	var done []move
+	defer func() {
+		if err == nil {
+			return
+		}
+		for _, m := range slices.Backward(done) {
+			if e := os.Rename(m.dst, m.src); e != nil {
+				keep = true
+				err = errors.Join(err, fmt.Errorf("recover jail files from %s: %w", work, e))
+			}
+		}
+	}()
+	moveAll := func(src, dst string, items []os.DirEntry) error {
+		for _, item := range items {
+			if e := ctx.Err(); e != nil {
+				return e
+			}
+			m := move{filepath.Join(src, item.Name()), filepath.Join(dst, item.Name())}
+			if e := os.Rename(m.src, m.dst); e != nil {
+				return e
+			}
+			done = append(done, m)
+		}
+		return nil
+	}
+	if err = moveAll(mnt, backup, old); err != nil {
+		return err
+	}
+	return moveAll(stage, mnt, next)
+}

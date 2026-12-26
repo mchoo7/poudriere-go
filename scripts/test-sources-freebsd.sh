@@ -88,6 +88,18 @@ tar -cJf "$work/release/base.txz" -C "$work/world" .
 printf 'base.txz %s\n' "$(sha256 -q "$work/release/base.txz")" >"$work/release/MANIFEST"
 run jail -c -j archive -v 15.1-RELEASE -m "url=file://$work/release"
 cmp "$work/jails/archive/usr/bin/make" /usr/bin/make
+touch "$work/jails/archive/obsolete"
+for set in src games tests; do
+    touch "$work/world/$set"
+    tar -cJf "$work/release/$set.txz" -C "$work/world" "$set"
+    printf '%s.txz %s\n' "$set" "$(sha256 -q "$work/release/$set.txz")" >>"$work/release/MANIFEST"
+done
+run -s EXTRA_DISTS=tests jail -u -j archive
+test ! -e "$work/jails/archive/obsolete"
+for set in src games tests; do test -f "$work/jails/archive/$set"; done
+echo bad >>"$work/release/src.txz"
+if run jail -u -j archive; then exit 1; fi
+cmp "$work/jails/archive/usr/bin/make" /usr/bin/make
 run jail -dy -j archive
 # Fail after installworld has left immutable files and nested mounts.
 # A retry must be able to use the same name, mountpoint and dataset.

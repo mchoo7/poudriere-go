@@ -349,6 +349,17 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 			f['B'] = []string{""}
 		}
 		switch {
+		case jail && (method == "freebsdci" || strings.HasPrefix(method, "url=")):
+			dataset, owned := ownedTree(c, dir, mnt, method)
+			if !owned {
+				return 1, fmt.Errorf("cannot verify ownership of %s", mnt)
+			}
+			if src := field(dir, "srcpath"); src != "" {
+				f['S'] = []string{src}
+			}
+			err = replaceRelease(ctx, mnt, dataset, func(stage string) error {
+				return populateJail(ctx, c, f, stage, method, version, arch)
+			})
 		case jail && method == "pkgbase":
 			err = pkgbase(ctx, f, mnt, version, arch, method, true)
 		case jail && sourceJail(method):
