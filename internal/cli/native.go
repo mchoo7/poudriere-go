@@ -457,7 +457,7 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 		if e != nil {
 			return 1, e
 		}
-		defer tx.Close()
+		defer func() { resultErr = errors.Join(resultErr, tx.Close()) }()
 		ok, e := tx.Prune(nil, true, false, func([]string) bool { return true })
 		if e != nil {
 			return 1, e

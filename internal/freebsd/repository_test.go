@@ -431,3 +431,44 @@ func TestInterruptedMigration(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscardFailedMaintenance(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		root := t.TempDir()
+		prior := root + "/.real_prior"
+		if err := os.MkdirAll(prior+"/All", 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(".real_prior", root+"/.latest"); err != nil {
+			t.Fatal(err)
+		}
+		pkg := prior + "/All/live-1.pkg"
+		if err := os.WriteFile(pkg, []byte("live"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		r, err := openRepository(root, "repo-1", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok, err := r.Prune(nil, true, false, func([]string) bool {
+			if fail {
+				if err := os.Remove(pkg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return true
+		})
+		if ok == fail || (err != nil) != fail {
+			t.Fatal(ok, err)
+		}
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(r.dir); !os.IsNotExist(err) {
+			t.Fatal("unpublished stage remains", err)
+		}
+		if _, err := os.Stat(root + "/.latest"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -429,7 +429,7 @@ func cleanPackages(ctx context.Context, c config.Settings, f flags, b buildOptio
 	return b.withMaster(ctx, p, c, func() error { return prunePackages(ctx, c, f, b, p) })
 }
 
-func prunePackages(ctx context.Context, c config.Settings, f flags, b buildOptions, p *freebsd.Pool) error {
+func prunePackages(ctx context.Context, c config.Settings, f flags, b buildOptions, p *freebsd.Pool) (err error) {
 	p.Hook = b.hooks(ctx, c, c.PackageDir(b.Master()))
 	selected := map[string]bool{}
 	if !f.has('A') {
@@ -473,7 +473,7 @@ func prunePackages(ctx context.Context, c config.Settings, f flags, b buildOptio
 	if e != nil {
 		return e
 	}
-	defer tx.Close()
+	defer func() { err = errors.Join(err, tx.Close()) }()
 	tx.PruneRestricted = f.has('R') || c.Restricted
 	deleted, buildRepo, force := "0", "1", "0"
 	if f.has('N') {

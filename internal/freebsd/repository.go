@@ -31,6 +31,7 @@ type Repository struct {
 	Original                     *engine.LegacyBuild
 	migration                    *migration
 	created                      bool
+	maintenance                  os.FileInfo // private, non-resumable repo/pkgclean stage
 	checks                       *libraryChecks
 	keepUnknown, trim            bool
 	DeleteUnqueued               bool
@@ -223,10 +224,48 @@ func repositoryAt(root, name string, dry bool, logRoot, master string) (*Reposit
 }
 
 func (r *Repository) Close() error {
+	err := r.discardMaintenance()
 	if r.db != nil {
-		return errors.Join(r.db.Close(), r.lock.Close())
+		err = errors.Join(err, r.db.Close())
 	}
-	return r.lock.Close()
+	return errors.Join(err, r.lock.Close())
+}
+
+// Prune creates a private, one-shot stage. A failed catalog build or -NN
+// leaves no resumable jobs. Never collect an installed or replaced tree.
+func (r *Repository) discardMaintenance() error {
+	if r.maintenance == nil {
+		return nil
+	}
+	st, err := os.Lstat(r.dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(st, r.maintenance) {
+		return errors.New("repository stage replaced")
+	}
+	latest, err := os.Readlink(filepath.Join(r.root, ".latest"))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if latest == r.generation {
+		return nil
+	}
+	if err = os.RemoveAll(r.dir); err != nil {
+		return err
+	}
+	if !r.flat && r.db != nil {
+		marker := filepath.Join(r.root, ".records_"+strings.TrimPrefix(r.generation, ".real_"))
+		if err = os.Remove(marker); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		_, err = r.db.Exec("DELETE FROM repository_generations WHERE repository=? AND name=? AND state='publishing' AND build_token IS NULL", r.repoID, r.generation)
+		return err
+	}
+	return nil
 }
 func (r *Repository) Path() string { return r.dir }
 
@@ -964,6 +1003,10 @@ func (r *Repository) Prune(selected map[string]bool, inverse, reverse bool, acce
 		return false, e
 	}
 	if e = os.Mkdir(r.dir, 0755); e != nil {
+		return false, e
+	}
+	r.maintenance, e = os.Lstat(r.dir)
+	if e != nil {
 		return false, e
 	}
 	// pkgclean -A leaves an empty All directory for package consumers.
