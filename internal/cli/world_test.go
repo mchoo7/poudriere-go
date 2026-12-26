@@ -101,3 +101,15 @@ func TestReleaseSources(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExtraDists(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root+"\nEXTRA_DISTS=\"tests base-dbg\"\nNO_LIB32=yes")
+	c, err := (config.Options{Etc: root}).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := releaseSets(c, nil); !slices.Equal(got, []string{"base.txz", "games.txz", "src.txz", "tests.txz", "base-dbg.txz"}) {
+		t.Fatal(got)
+	}
+}

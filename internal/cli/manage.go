@@ -699,9 +699,12 @@ func populateJail(ctx context.Context, c config.Settings, f flags, mnt, method, 
 }
 
 func releaseSets(c config.Settings, f flags) []string {
-	sets := []string{"base.txz"}
+	sets := []string{"base.txz", "games.txz"}
 	if !c.NoSrc && !f.has('S') {
 		sets = append(sets, "src.txz")
+	}
+	for _, item := range c.ExtraDists {
+		sets = append(sets, item+".txz")
 	}
 	if !c.NoLib32 {
 		sets = append(sets, "lib32.txz")
@@ -725,7 +728,15 @@ func release(ctx context.Context, mnt, url string, sets []string) error {
 		return err
 	}
 	manifest := field(dir, "MANIFEST")
+	seen := map[string]bool{}
 	for _, name := range sets {
+		if !validName(name) {
+			return fmt.Errorf("invalid distribution name %q", name)
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
 		var sum string
 		for line := range strings.Lines(manifest) {
 			parts := strings.Fields(line)

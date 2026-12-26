@@ -99,6 +99,7 @@ type Settings struct {
 	WorldArgs                                                                            []string
 	ImagePool, BERoot, BootFS, SendFlags, Compatibility                                  string
 	Binmisc                                                                              string
+	ExtraDists                                                                           []string
 	NoLib32, NoSrc                                                                       bool
 	QemuExecution, QemuNoHang                                                            int
 	Restricted, Hash, CheckOptions, CheckDeps                                            bool
@@ -233,7 +234,7 @@ printf '%s\000' \
     "CCACHE_DIR=${CCACHE_DIR-}" "CCACHE_GROUP=$CCACHE_GROUP" "CCACHE_GID=${CCACHE_GID:-$PORTBUILD_GID}" "CCACHE_JAIL_PREFIX=${CCACHE_JAIL_PREFIX:-/ccache}" \
     "PRE_BUILD_SCRIPT=${PRE_BUILD_SCRIPT-}" "POST_BUILD_SCRIPT=${POST_BUILD_SCRIPT-}" \
     "ZFS_POOL_NAME=${ZFS_POOL_NAME-}" "ZFS_BEROOT_NAME=${ZFS_BEROOT_NAME-}" "ZFS_BOOTFS_NAME=${ZFS_BOOTFS_NAME-}" "ZFS_SEND_FLAGS=${ZFS_SEND_FLAGS-}" "ZFS_COMPATIBILITY=${ZFS_COMPATIBILITY-}" \
-    "BINMISC=${BINMISC:-/usr/sbin/binmiscctl}" "NO_SRC=${NO_SRC:-no}" "NO_LIB32=${NO_LIB32:-no}" "QEMU_MAX_EXECUTION_TIME=${QEMU_MAX_EXECUTION_TIME:-345600}" "QEMU_NOHANG_TIME=${QEMU_NOHANG_TIME:-21600}" \
+    "BINMISC=${BINMISC:-/usr/sbin/binmiscctl}" "EXTRA_DISTS=${EXTRA_DISTS:-}" "NO_SRC=${NO_SRC:-no}" "NO_LIB32=${NO_LIB32:-no}" "QEMU_MAX_EXECUTION_TIME=${QEMU_MAX_EXECUTION_TIME:-345600}" "QEMU_NOHANG_TIME=${QEMU_NOHANG_TIME:-21600}" \
     "NO_RESTRICTED=${NO_RESTRICTED:-no}" "PKG_HASH=${PKG_HASH:-no}" "FORCE_REBUILD_PACKAGES=${FORCE_REBUILD_PACKAGES-}" \
     "PACKAGE_FETCH_BRANCH=${PACKAGE_FETCH_BRANCH-}" "PACKAGE_FETCH_URL=${PACKAGE_FETCH_URL-}" "PACKAGE_FETCH_WHITELIST=${PACKAGE_FETCH_WHITELIST-*}" \
     "PACKAGE_FETCH_BLACKLIST=${PACKAGE_FETCH_BLACKLIST-}" "BLACKLIST=${BLACKLIST-}" "CHECK_CHANGED_OPTIONS=$CHECK_CHANGED_OPTIONS" "CHECK_CHANGED_DEPS=${CHECK_CHANGED_DEPS:-yes}" \
@@ -411,6 +412,7 @@ printf '%s\000' \
 		Compatibility:       vals["ZFS_COMPATIBILITY"],
 		Binmisc:             vals["BINMISC"],
 		NoLib32:             vals["NO_LIB32"] == "yes",
+		ExtraDists:          strings.Fields(vals["EXTRA_DISTS"]),
 		NoSrc:               vals["NO_SRC"] == "yes",
 		QemuExecution:       integer("QEMU_MAX_EXECUTION_TIME"),
 		QemuNoHang:          integer("QEMU_NOHANG_TIME"),
