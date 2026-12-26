@@ -36,6 +36,36 @@ for t in default subpkg omnibus; do
 done
 repo=$work/data/packages/migration-default
 logs=$work/data/logs/bulk/migration-default
+# No registry entry exists for this live jail. Both commands must check
+# the kernel before cleaning up the master's data.
+(
+    orphan="$work/data/packages/pdorphan-default"
+    mkdir -p "$orphan/All"
+    touch "$orphan/All/guard.pkg"
+    jail -c persist name=pdorphan-default path="$work/jail"
+    trap 'jail -r pdorphan-default' EXIT
+    for cli in reference candidate; do
+        rc=0
+        "$cli" jail -dy -j pdorphan -C all >"$work/$cli.orphan" 2>&1 || rc=$?
+        test "$rc" = 1
+        test -e "$orphan/All/guard.pkg"
+    done
+)
+mkdir -p "$work/sources/sys/conf"
+printf '%s\n' 'REVISION="14.5"' 'BRANCH="RELEASE"' >"$work/sources/sys/conf/newvers.sh"
+for cli in reference candidate; do
+    (
+        "$cli" jail -c -j pdsource -m null -M "$work/jail" -S "$work/sources"
+        test "$(cat "$etc/poudriere.d/jails/pdsource/version")" = 14.5-RELEASE
+        "$cli" jail -s -j pdsource
+        trap '"$cli" jail -k -j pdsource' EXIT
+        jexec pdsource-default test -f /usr/src/sys/conf/newvers.sh
+        if jexec pdsource-default touch /usr/src/write-probe; then exit 1; fi
+    )
+    "$cli" jail -dy -j pdsource
+    test -e "$work/jail/etc/login.conf"
+done
+echo "Active orphan protection and read-only source mounts passed"
 # During the startup window there is no jail for jls to find. Hold the
 # reference implementation's startup lock and try a simultaneous dry run.
 mkdir "$work/locks"
