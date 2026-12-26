@@ -60,7 +60,7 @@ func (r *Repository) save(path string) (err error) {
 	}
 	err = db.Update(func(tx *sql.Tx) error {
 		gen, e := tx.Exec(`INSERT INTO repository_generations(token,repository,name,flat,state,migration,build_token)
- VALUES(?,?,?,?,?,?,(SELECT token FROM builds WHERE name=? AND state='publishing'))`, key, r.repoID, r.generation, r.flat, state, m, strings.TrimPrefix(r.generation, ".real_"))
+ VALUES(?,?,?,?,?,?,(SELECT token FROM builds WHERE name=? AND state IN ('publishing','publishing_dependencies')))`, key, r.repoID, r.generation, r.flat, state, m, strings.TrimPrefix(r.generation, ".real_"))
 		if e != nil {
 			return e
 		}

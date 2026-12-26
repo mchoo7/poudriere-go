@@ -636,6 +636,9 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 				return err
 			}
 			packages = repo.PublishedPath()
+			if run.Testport {
+				pool.UsePublishedRepository(repo)
+			}
 			logdir := filepath.Join(run.Root, b.Master(), b.name)
 			link, err := filepath.Rel(logdir, packages)
 			if err != nil {

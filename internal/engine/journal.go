@@ -653,7 +653,7 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 	if err = c.Hook.Call("bulk", 0, "start"); err != nil {
 		return
 	}
-	err = g.schedule(ctx, c.Workers, run, &j)
+	err = g.schedule(ctx, c.Workers, run, &j, c.Testport)
 	if c.CloseBuilders != nil {
 		err = errors.Join(err, c.CloseBuilders())
 	}
@@ -667,7 +667,13 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 		return
 	}
 	if c.Finalize != nil && !(c.SkipCommitOnFailure && j.counts["failed"] > 0) {
-		if err = j.session.Transition("publishing", "committing:", 0); err != nil {
+		// A dependency receipt is not evidence that the target finished.
+		// Recovery must leave the target interrupted if the process dies here.
+		state := "publishing"
+		if c.Testport {
+			state = "publishing_dependencies"
+		}
+		if err = j.session.Transition(state, "committing:", 0); err != nil {
 			return
 		}
 		if err = j.put("status", "committing:"); err != nil {
@@ -677,7 +683,22 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 		for pkg, o := range j.done {
 			built[pkg] = o.available() || o.lostCompletion()
 		}
-		err = c.Finalize(ctx, built)
+		if err = c.Finalize(ctx, built); err != nil {
+			return
+		}
+	}
+	if c.Testport {
+		if err = j.session.Transition("running", "testing:", 0); err != nil {
+			return
+		}
+		if err = j.put("status", "testing:"); err != nil {
+			return
+		}
+		// All builders are drained. The target gets a private jail with
+		// the committed dependencies and does not publish its own archive.
+		j.run.StartBuilders = nil
+		err = g.schedule(ctx, 1, run, &j, false)
+		count = j.counts["failed"] + j.counts["skipped"]
 	}
 	return
 }

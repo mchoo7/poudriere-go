@@ -293,6 +293,11 @@ func (p *Pool) LatestRepository() (string, error) {
 	return path, nil
 }
 
+// In flat mode publication removes the private staging directory.
+func (p *Pool) UsePublishedRepository(r *Repository) {
+	p.layout.Packages = r.PublishedPath()
+}
+
 func (p *Pool) UseRepository(r *Repository) {
 	p.checks = r.checks
 	p.outputs = r

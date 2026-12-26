@@ -485,3 +485,34 @@ func TestTestportDependencyFailure(t *testing.T) {
 		t.Fatal(count, err, published, tested.Load())
 	}
 }
+
+func TestTestportPublishesBeforeTesting(t *testing.T) {
+	c := runConfig(t)
+	c.Testport = true
+	c.SkipCommitOnFailure = true
+	target := task("target", "dep")
+	target.Test = true
+	g, err := Plan([]Task{task("dep"), target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	c.CloseBuilders = func() error { order = append(order, "drain"); return nil }
+	c.Finalize = func(_ context.Context, built map[string]bool) error {
+		if !built["dep"] || built["target"] {
+			t.Fatal(built)
+		}
+		order = append(order, "publish")
+		return nil
+	}
+	count, err := g.Execute(t.Context(), c, func(_ context.Context, _ int, job Task, _ io.Writer) error {
+		order = append(order, job.Package)
+		if job.Test {
+			return errors.New("QA failure")
+		}
+		return nil
+	})
+	if err != nil || count != 1 || !slices.Equal(order, []string{"dep", "drain", "publish", "target"}) {
+		t.Fatal(order, count, err)
+	}
+}

@@ -211,13 +211,16 @@ type completion struct {
 
 // schedule never writes an outcome for a cancelled package. On the next
 // invocation it is queued again, while durable terminal outcomes are reused.
-func (g *Graph) schedule(ctx context.Context, n int, run Worker, j *journal) error {
+func (g *Graph) schedule(ctx context.Context, n int, run Worker, j *journal, dependenciesOnly bool) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	left := map[string]int{}
 	failed := map[string]string{}
 	ready := readyQueue{priority: j.priority}
 	for _, pkg := range g.order {
+		if dependenciesOnly && g.tasks[pkg].Test {
+			continue
+		}
 		if _, ok := j.done[pkg]; ok {
 			continue
 		}
@@ -270,6 +273,9 @@ func (g *Graph) schedule(ctx context.Context, n int, run Worker, j *journal) err
 			return err
 		}
 		for _, child := range g.dependents[o.Package] {
+			if dependenciesOnly && g.tasks[child].Test {
+				continue
+			}
 			if _, ok := j.done[child]; ok {
 				continue
 			}
