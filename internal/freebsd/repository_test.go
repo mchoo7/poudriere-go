@@ -472,3 +472,36 @@ func TestDiscardFailedMaintenance(t *testing.T) {
 		}
 	}
 }
+
+func TestPkgcleanPendingBuild(t *testing.T) {
+	root := t.TempDir()
+	for dir, pkg := range map[string]string{".real_live": "published-1.pkg", ".building": "staged-1.pkg"} {
+		if err := os.MkdirAll(root+"/"+dir+"/All", 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(root+"/"+dir+"/All/"+pkg, []byte(pkg), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(".real_live", root+"/.latest"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := openRepository(root, "clean-1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	ok, err := r.Prune(nil, false, false, func(list []string) bool { return slices.Equal(list, []string{"staged-1.pkg"}) })
+	if !ok || err != nil || !r.CleaningBuild() {
+		t.Fatal(ok, err)
+	}
+	if err = r.CommitCleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := os.ReadDir(root + "/.building/All"); err != nil || len(items) != 0 {
+		t.Fatal(items, err)
+	}
+	if _, err = os.Stat(root + "/.latest/All/published-1.pkg"); err != nil {
+		t.Fatal(err)
+	}
+}

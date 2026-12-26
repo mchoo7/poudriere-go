@@ -42,6 +42,7 @@ type Repository struct {
 	flat                         bool
 	keepGenerations              int
 	PruneRestricted              bool
+	cleaning                     os.FileInfo // identity of a selected shell .building directory
 	Force                        []string
 	CheckDeps                    bool
 	removed                      map[string]bool
@@ -956,7 +957,27 @@ func (r *Repository) Count() int { return len(r.current) }
 // Prune stages a separate repository. The caller generates metadata and
 // publishes only after the user has accepted the complete removal list.
 func (r *Repository) Prune(selected map[string]bool, inverse, reverse bool, accept func([]string) bool) (bool, error) {
-	prior, e := r.prior()
+	return r.prune(selected, inverse, reverse, accept, false)
+}
+
+// Reindex always uses the published repository, including during a
+// pending shell build. Only pkgclean operates on the pending packages.
+func (r *Repository) Reindex() (bool, error) {
+	return r.prune(nil, true, false, func([]string) bool { return true }, true)
+}
+
+func (r *Repository) prune(selected map[string]bool, inverse, reverse bool, accept func([]string) bool, published bool) (bool, error) {
+	var prior string
+	var e error
+	if !published {
+		prior, r.cleaning, e = CleanupSource(r.root, r.flat)
+		if e != nil {
+			return false, e
+		}
+	}
+	if r.cleaning == nil {
+		prior, e = r.prior()
+	}
 	if e != nil || prior == "" {
 		return false, e
 	}

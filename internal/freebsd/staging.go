@@ -110,3 +110,62 @@ func (r *Repository) finishPreparation() error {
 	_, err = db.Exec("DELETE FROM repository_preparations WHERE repository=? AND name=?", r.repoID, r.generation)
 	return err
 }
+
+// CleanupSource is used both for the CLI's empty-repository check and
+// under the repository lock. A damaged staging path must never cause
+// pkgclean to fall back to deleting published packages.
+func CleanupSource(root string, flat bool) (string, os.FileInfo, error) {
+	if flat {
+		return root, nil, nil
+	}
+	path := filepath.Join(root, ".building")
+	backup := path + ".previous"
+	if _, err := os.Lstat(backup); !os.IsNotExist(err) {
+		return "", nil, fmt.Errorf("unfinished pkgclean, inspect %s before continuing", backup)
+	}
+	st, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return root, nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	if !st.IsDir() {
+		return "", nil, fmt.Errorf("unsafe staging directory %s", path)
+	}
+	return path, st, nil
+}
+
+func (r *Repository) CleaningBuild() bool { return r.cleaning != nil }
+
+// Install the pruned copy back into the shell staging area without
+// changing .latest or firing a publish hook. Keep the old tree until
+// the replacement is durable.
+func (r *Repository) CommitCleanup() error {
+	path, st, err := CleanupSource(r.root, r.flat)
+	if err != nil {
+		return err
+	}
+	if r.cleaning == nil || st == nil || !os.SameFile(st, r.cleaning) {
+		return errors.New("staging directory changed during pkgclean")
+	}
+	if err = r.verifyCarried(); err != nil {
+		return err
+	}
+	if err = r.syncGeneration(); err != nil {
+		return err
+	}
+	backup := path + ".previous"
+	if err = os.Rename(path, backup); err != nil {
+		return err
+	}
+	if err = os.Rename(r.dir, path); err != nil {
+		return errors.Join(err, os.Rename(backup, path))
+	}
+	r.dir = path
+	r.maintenance = nil
+	if err = syncDirectory(r.root); err != nil {
+		return err
+	}
+	return os.RemoveAll(backup)
+}

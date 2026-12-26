@@ -130,7 +130,14 @@ func clean(ctx context.Context, o config.Options, kind string, args []string) (i
 	}
 	if kind == "pkgclean" {
 		b.mount = masterMount(c, b.Master(), false)
-		present, err := hasPackages(c.PackageDir(o.Master()))
+		source, st, err := freebsd.CleanupSource(c.PackageDir(o.Master()), c.FlatRepo)
+		if err != nil {
+			return 1, err
+		}
+		if st != nil {
+			message(time.Now(), "Cleaning in previously failed build directory")
+		}
+		present, err := hasPackages(source)
 		if err != nil {
 			return 1, err
 		}
@@ -498,7 +505,12 @@ func prunePackages(ctx context.Context, c config.Settings, f flags, b buildOptio
 			return e
 		}
 	}
-	if len(f['N']) < 2 {
+	if tx.CleaningBuild() {
+		if e = tx.CommitCleanup(); e != nil {
+			return e
+		}
+		hook = b.hooks(ctx, c, tx.Path())
+	} else if len(f['N']) < 2 {
 		g, _ := engine.Plan(nil)
 		if e = tx.Publish(ctx, g, nil); e != nil {
 			return e
