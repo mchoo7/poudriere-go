@@ -170,7 +170,11 @@ run testport -j test -B failed-dep -O qa -o misc/leaky || rc=$?
 test "$rc" = 1
 test "$(readlink "$repo/.latest")" = "$before"
 grep -q 'faildep-1' "$logs/failed-dep/.poudriere.ports.failed"
-sed -i '' '/^RUN_DEPENDS=/d' "$work/qa/misc/leaky/Makefile"
+grep -q 'leaky-1' "$logs/failed-dep/.poudriere.ports.skipped"
+# A subsequent test failure must leave successful dependencies available,
+# including with COMMIT_PACKAGES_ON_FAILURE=no.
+sed -i '' -e '/@false/d' -e 's|share/leaky|share/faildep|g' "$work/qa/misc/faildep/Makefile"
+echo share/faildep/demo >"$work/qa/misc/faildep/pkg-plist"
 cat >"$work/etc/poudriere.d/test-default-poudriere.conf" <<'CONF'
 USE_TMPFS="wrkdir localbase"
 TIMESTAMP_LOGS=yes
@@ -178,7 +182,10 @@ BUILDER_HOSTNAME=builder.local
 BUILDNAME_FORMAT="qa%Y%m%d-%H%M%S"
 CONF
 rc=0
-run testport -j test -p default -O qa -o misc/leaky || rc=$?
+run -s COMMIT_PACKAGES_ON_FAILURE=no testport -j test -p default -O qa -o misc/leaky || rc=$?
+test -s "$repo/All/faildep-1.pkg"
+test ! -e "$repo/All/leaky-1.pkg"
+sed -i '' '/^RUN_DEPENDS=/d' "$work/qa/misc/leaky/Makefile"
 [ "$rc" = 1 ]
 case $(readlink "$logs/latest") in qa2*) ;; *) exit 1 ;; esac
 grep -Fq '] + /usr/local/test-leak' "$logs/latest/logs/leaky-1.log"
