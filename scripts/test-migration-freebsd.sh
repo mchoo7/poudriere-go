@@ -191,9 +191,10 @@ done
 mkdir -p "$etc/poudriere.d/hooks"
 echo 'exit 1' >"$etc/poudriere.d/hooks/pkgrepo.sh"
 if candidate repo -j migration; then exit 1; fi
+if candidate pkgclean -j migration -yC -O subpkg misc/subpkg-dep; then exit 1; fi
 rm "$etc/poudriere.d/hooks/pkgrepo.sh"
 test "$(readlink "$repo/.latest")" = "$live"
-test -z "$(find "$repo" -maxdepth 1 -name '.real_repo-*' -print)"
+test -z "$(find "$repo" -maxdepth 1 \( -name '.real_repo-*' -o -name '.real_clean-*' \) -print)"
 reference bulk -NN -j migration -O subpkg -B shell-pending misc/subpkg-dep
 test "$(readlink "$logs/latest-done")" = "$done_link"
 candidate bulk -NN -j migration -O subpkg -B go-pending misc/subpkg-dep
@@ -206,7 +207,13 @@ candidate bulk -j migration -O subpkg -B cross-name misc/subpkg-dep
 test "$(readlink "$logs/latest-done")" = cross-name
 test ! -e "$repo/.building"
 test -d "$repo/.resumed_cross-name"
-echo "Unpublished package cleanup and cross-name recovery passed"
+candidate bulk -NN -j migration -O subpkg -CB local-pending misc/subpkg-plain
+test "$(readlink "$repo/.latest")" = .real_cross-name
+test "$(cat "$logs/local-pending/.poudriere.stats_built")" = 1
+candidate bulk -j migration -O subpkg -B local-resumed misc/subpkg-plain
+test "$(cat "$logs/local-resumed/.poudriere.stats_built")" = 0
+cmp "$repo/.real_local-pending/All/subpkg-plain-1.0.pkg" "$repo/.latest/All/subpkg-plain-1.0.pkg"
+echo "Verified native recovery and failure cleanup"
 # Resume an uncommitted shell generation after its last completed job.
 # Use a separate master so this cold build cannot take warm cache hits.
 reference bulk -NN -j migration -z resume -O subpkg -B interrupted misc/subpkg-dep
