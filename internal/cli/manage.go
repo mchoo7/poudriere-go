@@ -235,9 +235,9 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 					if !f.has('y') && !confirm("Delete jail "+name+"?") {
 						return 0, nil
 					}
-					if e := cleanJail(ctx, c, name, f['C']); e != nil {
-						return 1, e
-					}
+				}
+				if e := cleanJail(ctx, c, name, f['C']); e != nil {
+					return 1, e
 				}
 				fmt.Printf("[00:00:00] Removing %s jail... done\n", name)
 				return 0, nil

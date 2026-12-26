@@ -353,9 +353,10 @@ func pkgbase(ctx context.Context, f flags, mnt, version, arch, method string, up
 
 // Never follow entries or remove a similarly prefixed jail's content.
 func cleanJail(ctx context.Context, c config.Settings, jail string, what []string) error {
-	if len(what) == 0 {
-		return nil
-	}
+	return cleanJailData(ctx, c, jail, what, true)
+}
+
+func cleanJailData(ctx context.Context, c config.Settings, jail string, what []string, removeMounts bool) error {
 	paths := map[string]int{"cache": 1, "images": 1, "packages": 1, "wrkdirs": 1, "logs": 2, "logs/bulk/latest-per-pkg": 3}
 	all := slices.Contains(what, "all")
 	for _, item := range what {
@@ -366,12 +367,16 @@ func cleanJail(ctx context.Context, c config.Settings, jail string, what []strin
 	if all {
 		paths["state"] = 1
 	}
+	if removeMounts {
+		// Only stale directories are eligible. removeManaged rejects live mounts.
+		paths[".m"] = 1
+	}
 	other, err := os.ReadDir(filepath.Join(c.Registry, "jails"))
 	if err != nil {
 		return err
 	}
 	for dir, depth := range paths {
-		if !all && !slices.Contains(what, strings.Split(dir, "/")[0]) {
+		if dir != ".m" && !all && !slices.Contains(what, strings.Split(dir, "/")[0]) {
 			continue
 		}
 		path := filepath.Join(c.Data, dir)

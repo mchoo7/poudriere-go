@@ -117,3 +117,24 @@ func TestMissingJailDeleteRespectsLocks(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoveStaleJailMounts(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
+	fixture(t, root, "poudriere.d/jails/orphan-other/method", "null")
+	for _, master := range []string{"orphan-default", "orphan-other-default", "other-default"} {
+		fixture(t, root, "data/.m/"+master+"/ref/file", "keep")
+	}
+	rc, err := manage(t.Context(), config.Options{Etc: root}, "jail", []string{"-dy", "-j", "orphan"}, false)
+	if rc != 0 || err != nil {
+		t.Fatal(rc, err)
+	}
+	if _, err := os.Stat(root + "/data/.m/orphan-default"); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	for _, master := range []string{"orphan-other-default", "other-default"} {
+		if field(root, "data/.m/"+master+"/ref/file") != "keep" {
+			t.Fatal(master)
+		}
+	}
+}
