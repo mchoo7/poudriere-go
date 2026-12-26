@@ -442,3 +442,20 @@ func TestForcedBootstrapKeepsBuildOnlyConsumers(t *testing.T) {
 		t.Fatal(pending, err)
 	}
 }
+
+func TestNoCommitKeepsLatestDone(t *testing.T) {
+	c := runConfig(t)
+	g, _ := Plan(nil)
+	for _, name := range []string{"published", "pending"} {
+		c.Name = name
+		c.NoCommit = name == "pending"
+		if _, err := g.Execute(t.Context(), c, func(context.Context, int, Task, io.Writer) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for alias, want := range map[string]string{"latest": "pending", "latest-done": "published"} {
+		if got, err := os.Readlink(c.Root + "/15amd64-default/" + alias); err != nil || got != want {
+			t.Fatal(alias, got, err)
+		}
+	}
+}

@@ -13,6 +13,15 @@ import (
 	"poudriere/internal/storage"
 )
 
+// Status alone cannot distinguish a finished -NN or dry run from
+// a normal completion when repairing the filesystem aliases.
+const NoCommitMarker = ".poudriere.nocommit"
+
+func CommitEnabled(parent *os.Root, name string) bool {
+	_, err := parent.Lstat(filepath.Join(name, NoCommitMarker))
+	return os.IsNotExist(err)
+}
+
 func cleanupName(key string) string { return fmt.Sprintf(".logclean-%x", key) }
 
 func cleanupIdentity(info os.FileInfo) string {
@@ -243,7 +252,7 @@ func repairRemovedLinks(parent *os.Root, removed map[string]bool) error {
 		}
 		target := ""
 		for _, b := range list {
-			if aliasName == "latest" || b.Completed() {
+			if aliasName == "latest" || b.Completed() && CommitEnabled(parent, b.Name) {
 				target = b.Name
 				break
 			}

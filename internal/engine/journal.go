@@ -57,6 +57,7 @@ type Run struct {
 	// Finalize runs after the workers drain, before marking a run complete.
 	Finalize            func(context.Context, map[string]bool) error
 	SkipCommitOnFailure bool
+	NoCommit            bool // -NN leaves packages staged and latest-done unchanged
 	Hook                Hook
 }
 
@@ -591,7 +592,7 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 			clear(j.active)
 			exportErr = errors.Join(exportErr, j.remaining())
 		}
-		if err == nil && exportErr == nil && !c.Dry && planningFailure == "" {
+		if err == nil && exportErr == nil && !c.Dry && !c.NoCommit && planningFailure == "" && ctx.Err() == nil {
 			exportErr = point(parent, "latest-done", c.Name)
 		}
 		exportErr = errors.Join(exportErr, c.reports(path, db))
@@ -621,6 +622,13 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 				return
 			}
 		}
+	}
+	if c.NoCommit || c.Dry {
+		if err = writeAtomic(r, build.NoCommitMarker, nil); err != nil {
+			return
+		}
+	} else if e := r.Remove(build.NoCommitMarker); e != nil && !os.IsNotExist(e) {
+		return 0, e
 	}
 	if err = point(parent, "latest", c.Name); err != nil {
 		return
@@ -864,7 +872,7 @@ func (c Run) recoverBuild(parent *os.Root, master, name string, active bool) err
 	if err = j.put("status", final); err != nil {
 		return err
 	}
-	if final == "stopped:done:" && !dry {
+	if final == "stopped:done:" && !dry && build.CommitEnabled(parent, name) {
 		if err = point(parent, "latest-done", name); err != nil {
 			return err
 		}

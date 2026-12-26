@@ -493,6 +493,7 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 	}
 	run.RunnerEnterDelay, run.RunnerExitDelay, run.QueueReadDelay = cfg.RunnerEnterDelay, cfg.RunnerExitDelay, cfg.QueueReadDelay
 	run.Dry = b.dry
+	run.NoCommit = b.noRepo >= 2
 	run.Overlays = b.overlays
 	run.Report = func(w io.Writer) error { return web.BuildReport(w, run.Root, b.Master(), b.name, cfg.Hosted, cfg.URL) }
 	b.Selection.SkipRecursive = b.noRecursive || cfg.SkipRecursive
