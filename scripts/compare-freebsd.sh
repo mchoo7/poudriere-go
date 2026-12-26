@@ -38,6 +38,10 @@ compare() {
     rc2=0
     invoke "$old" "$@" >"$work/ref.out" 2>"$work/ref.err" || rc1=$?
     invoke "$new" "$@" >"$work/new.out" 2>"$work/new.err" || rc2=$?
+    # The Go implementation adds one command to the top-level usage.
+    if grep -q '^Usage: poudriere \[-ANv\]' "$work/ref.out"; then
+        echo '    web          -- Serve the web console or export a build report' >>"$work/ref.out"
+    fi
     # Normalize installation prefixes and the elapsed clock on diagnostics.
     # Even a usage error can cross a second boundary on a busy host.
     for side in ref new; do

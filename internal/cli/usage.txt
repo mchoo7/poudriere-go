@@ -26,3 +26,4 @@ Commands:
     status       -- Get the status of builds
     testport     -- Launch a test build of a given port
     version      -- Show the version of poudriere
+    web          -- Serve the web console or export a build report

@@ -22,6 +22,9 @@ check_programs() {
     test -x "$1/libexec/poudriere/cpdup"
     test ! -e "$1/libexec/poudriere/poudriere-ucl"
     "$1/bin/poudriere" version | grep -qx poudriere-git-3.4.99
+    "$1/bin/poudriere" --help >"$work/help" 2>"$work/help.err"
+    test ! -s "$work/help.err"
+    grep -q '^    web ' "$work/help"
 }
 run_make
 check_programs "$build"

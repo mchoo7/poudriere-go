@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,8 +20,9 @@ import (
 //go:embed usage.txt
 var usage string
 
-// Match src/bin/poudriere.in. Keep web additive without changing the text
-// printed by existing scripts on a usage error.
+const globalOptions = "Ade:EhNs:vxX"
+
+// Match src/bin/poudriere.in.
 const version = "3.4.99"
 const packageName = "poudriere-git"
 
@@ -42,6 +44,9 @@ func getopts(args []string, spec string, set func(byte, string) error) ([]string
 		args = args[1:]
 		if cluster == "-" {
 			break
+		}
+		if spec == globalOptions && cluster == "-help" {
+			return nil, flag.ErrHelp
 		}
 		for cluster != "" {
 			k := cluster[0]
@@ -88,7 +93,7 @@ func parse(args []string) (invocation, error) {
 			}
 		}
 	}
-	rest, err := getopts(args, "Ade:ENs:vxX", func(k byte, v string) error {
+	rest, err := getopts(args, globalOptions, func(k byte, v string) error {
 		switch k {
 		case 'A':
 			add("FORCE_COLORS=1")
@@ -101,6 +106,8 @@ func parse(args []string) (invocation, error) {
 			}
 		case 'E':
 			c.Errexit = true
+		case 'h':
+			return flag.ErrHelp
 		case 'N':
 			add("USE_COLORS=no")
 		case 's':
@@ -134,6 +141,10 @@ func Run(ctx context.Context, args []string) (code int, failure error) {
 	if c.badEtc != nil {
 		fmt.Println(c.badEtc)
 		return 1, nil
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Print(usage)
+		return 0, nil
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"io"
 	"net"
 	"os"
@@ -59,6 +60,21 @@ func TestGetopts(t *testing.T) {
 	o, err := parse([]string{"-e", filepath.Join(t.TempDir(), "missing"), "-e", t.TempDir(), "version"})
 	if err != nil || o.badEtc == nil {
 		t.Fatal(o, err)
+	}
+}
+
+func TestGlobalHelp(t *testing.T) {
+	for _, args := range []string{"--help", "-h", "-N --help", "-vh"} {
+		if _, err := parse(strings.Fields(args)); !errors.Is(err, flag.ErrHelp) {
+			t.Errorf("%s: got %v, want help", args, err)
+		}
+	}
+	c, err := parse([]string{"web", "--help"})
+	if err != nil || c.command != "web" || !slices.Equal(c.args, []string{"--help"}) {
+		t.Fatalf("subcommand help: %+v, %v", c, err)
+	}
+	if !strings.Contains(usage, "\n    web ") {
+		t.Error("missing web command in top-level usage")
 	}
 }
 
