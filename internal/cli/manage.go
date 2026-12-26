@@ -98,6 +98,9 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 	if action != 'l' && jail && name == "" {
 		return usageError(op, errors.New("specify a jail with -j"))
 	}
+	if action == 'c' && strings.Contains(name, ".") || action == 'r' && strings.Contains(f.get('r'), ".") {
+		return 1, fmt.Errorf("%s names cannot contain a period", kind)
+	}
 	if action != 'l' && !validName(name) {
 		return usageError(op, errors.New("missing or invalid name"))
 	}

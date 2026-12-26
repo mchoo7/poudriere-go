@@ -266,3 +266,12 @@ func TestPortsNoneAlias(t *testing.T) {
 		t.Fatal(code, err)
 	}
 }
+
+func TestRejectDottedNames(t *testing.T) {
+	for kind, opt := range map[string]string{"ports": "-p", "jail": "-j"} {
+		code, _ := manage(t.Context(), config.Options{Etc: t.TempDir()}, kind, []string{"-c", opt, "a.b", "-mnull", "-M", t.TempDir()}, false)
+		if code != 1 {
+			t.Fatal(kind, code)
+		}
+	}
+}
