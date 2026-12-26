@@ -184,7 +184,7 @@ func purgeLogs(s *build.Store, root, master string, names []string) error {
 			return e
 		}
 		for _, b := range history {
-			if alias == "latest-done" && b.Active() {
+			if alias == "latest-done" && !b.Completed() {
 				continue
 			}
 			if e = r.Symlink(b.Name, alias); e != nil {

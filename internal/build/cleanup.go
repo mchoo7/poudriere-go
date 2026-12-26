@@ -243,7 +243,7 @@ func repairRemovedLinks(parent *os.Root, removed map[string]bool) error {
 		}
 		target := ""
 		for _, b := range list {
-			if aliasName == "latest" || !b.Active() {
+			if aliasName == "latest" || b.Completed() {
 				target = b.Name
 				break
 			}

@@ -306,3 +306,23 @@ func TestPkgcleanInvalidSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanLogsSkipsInterruptedBuilds(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
+	master := root + "/data/logs/bulk/j-default"
+	for i, status := range []string{"done", "sigterm", "crashed", "done"} {
+		dir := master + "/" + strconv.Itoa(i)
+		fixture(t, dir, ".poudriere.status", "stopped:"+status+":")
+		fixture(t, dir, ".poudriere.started", strconv.Itoa(i+100))
+		fixture(t, dir, ".poudriere.jailname", "j")
+		fixture(t, dir, ".poudriere.ptname", "default")
+	}
+	if err := os.Symlink("3", master+"/latest-done"); err != nil {
+		t.Fatal(err)
+	}
+	runFixture(t, root, "logclean", "-ay", "-B", "3")
+	if got, err := os.Readlink(master + "/latest-done"); err != nil || got != "0" {
+		t.Fatal(got, err)
+	}
+}

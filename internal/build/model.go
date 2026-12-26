@@ -79,6 +79,13 @@ func (s Summary) Done() int {
 func (s Summary) Total() int     { return max(s.Done(), s.Count("queued")) }
 func (s Summary) Remaining() int { return s.Total() - s.Done() }
 func (s Summary) Percent() int   { return s.Done() * 100 / max(1, s.Total()) }
+
+// Completed includes finished builds with failed packages, but excludes
+// interrupted builds and crashes even when their jobs have stopped.
+func (s Summary) Completed() bool {
+	return strings.TrimSuffix(strings.TrimPrefix(s.Status, "stopped:"), ":") == "done"
+}
+
 func (s Summary) Active() bool {
 	if strings.HasPrefix(s.Status, "stopped:") {
 		return false
