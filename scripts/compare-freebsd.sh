@@ -315,6 +315,33 @@ if [ "$(id -u)" -eq 0 ]; then
         "$cli" -e "$etc" ports -d -p ttycheck </dev/null >/dev/null
         test ! -e "$etc/poudriere.d/ports/ttycheck"
     done
+    # A crash between two completed runs must not become latest-done.
+    for cli in "$old" "$new"; do
+        history=$(mktemp -d "$work/history.XXXXXX")
+        bulk="$history/root/data/logs/bulk"
+        mkdir -p "$history/poudriere.d" "$bulk/latest-per-pkg"
+        printf 'NO_ZFS=yes\nBASEFS=%s/root\n' "$history" >"$history/poudriere.conf"
+        m="$bulk/history-default"
+        for b in 1 2 3; do
+            mkdir -p "$m/$b/logs"
+            echo history >"$m/$b/.poudriere.jailname"
+            echo default >"$m/$b/.poudriere.ptname"
+            echo "170000000$b" >"$m/$b/.poudriere.started"
+            echo "170000001$b" >"$m/$b/.poudriere.ended"
+            echo stopped:done: >"$m/$b/.poudriere.status"
+            echo log >"$m/$b/logs/demo-1.log"
+        done
+        echo stopped:crashed: >"$m/2/.poudriere.status"
+        mkdir -p "$m/latest-per-pkg"
+        ln "$m/3/logs/demo-1.log" "$m/latest-per-pkg/demo-1.log"
+        ln -s 3 "$m/latest"
+        ln -s 3 "$m/latest-done"
+        "$cli" -e "$history" logclean -y -j history -B 3 -N 0 >/dev/null
+        test ! -e "$m/3"
+        test "$(readlink "$m/latest")" = 2
+        test "$(readlink "$m/latest-done")" = 1
+    done
+    checks=$((checks+1))
 fi
 # Compare config diagnostics and shell helpers through the same user-facing interface.
 mkdir -p "$work/empty/poudriere.d"
