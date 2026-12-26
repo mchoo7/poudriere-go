@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"poudriere/internal/config"
 	"poudriere/internal/freebsd"
@@ -40,6 +41,15 @@ func runTool(ctx context.Context, tool string, args ...string) error {
 	}
 	return nil
 }
+
+// Match confirm_if_tty for jail and ports deletion only. A character
+// device such as /dev/null is not necessarily a terminal.
+func confirmDelete(prompt string) bool {
+	var size [4]uint16
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&size)))
+	return errno != 0 || confirm(prompt)
+}
+
 func confirm(prompt string) bool {
 	fmt.Fprint(os.Stderr, prompt, " [y/N] ")
 	answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -130,6 +140,12 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 		return terminal(c.Colors).missingTree(op, o.Tree, false)
 	}
 	remote := action != 'i' && unprivileged
+	if remote && action == 'd' && !f.has('y') {
+		if !confirmDelete("Delete " + kind + " " + name + "?") {
+			return 0, nil
+		}
+		args = append([]string{"-y"}, args...)
+	}
 	if remote && jail && action != 'c' && action != 'u' {
 		if action == 'd' && absent(c.Registry, reg, name) {
 			terminal(c.Colors).notice("[00:00:00]", c.Colors.Warn, "Warning", "Jail does not exist. Proceeding with cleanup.", false)
@@ -235,7 +251,7 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 			case 'd':
 				terminal(c.Colors).notice("[00:00:00]", c.Colors.Warn, "Warning", "Jail does not exist. Proceeding with cleanup.", false)
 				if len(f['C']) > 0 {
-					if !f.has('y') && !confirm("Delete jail "+name+"?") {
+					if !f.has('y') && !confirmDelete("Delete jail "+name+"?") {
 						return 0, nil
 					}
 				}
@@ -305,7 +321,7 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 		terminal(c.Colors).notice("[00:00:00]", c.Colors.Warn, "Warning", "The packages, logs and filesystems have not been renamed.", false)
 		return result(cleanJailData(ctx, c, name, []string{"cache"}, false))
 	case 'd':
-		if !f.has('y') && !confirm("Delete "+kind+" "+name+"?") {
+		if !f.has('y') && !confirmDelete("Delete "+kind+" "+name+"?") {
 			return 0, nil
 		}
 		if jail {

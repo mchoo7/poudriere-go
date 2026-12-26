@@ -275,3 +275,27 @@ func TestRejectDottedNames(t *testing.T) {
 		}
 	}
 }
+
+func TestNonInteractiveDelete(t *testing.T) {
+	dev, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdin
+	os.Stdin = dev
+	defer func() { os.Stdin = old; dev.Close() }()
+	root := t.TempDir()
+	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
+	for kind, opt := range map[string]string{"ports": "-p", "jail": "-j"} {
+		dir := root + "/poudriere.d/" + map[string]string{"ports": "ports", "jail": "jails"}[kind] + "/noninteractive"
+		fixture(t, dir, "mnt", t.TempDir())
+		fixture(t, dir, "method", "null")
+		code, err := manage(t.Context(), config.Options{Etc: root}, kind, []string{"-d", opt, "noninteractive"}, false)
+		if code != 0 || err != nil {
+			t.Fatal(code, err)
+		}
+		if _, err = os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatal(kind, err)
+		}
+	}
+}
