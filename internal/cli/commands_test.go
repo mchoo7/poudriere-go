@@ -299,7 +299,7 @@ func TestPkgcleanInvalidSelection(t *testing.T) {
 	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
 	fixture(t, root, "poudriere.d/jails/j/arch", "amd64")
 	fixture(t, root, "list", "misc/demo")
-	for _, args := range [][]string{{"-C", "-f", root + "/list"}} {
+	for _, args := range [][]string{{"-C", "-f", root + "/list"}, {"-r", "misc/demo"}} {
 		code, err := clean(t.Context(), config.Options{Etc: root}, "pkgclean", append([]string{"-j", "j"}, args...))
 		if code != 64 {
 			t.Errorf("%v: %d %v", args, code, err)

@@ -57,6 +57,9 @@ func clean(ctx context.Context, o config.Options, kind string, args []string) (i
 		if f.has('p') && absent(c.Registry, "ports", o.Tree) {
 			return terminal(c.Colors).missingTree(kind, o.Tree, false)
 		}
+		if f.has('r') && !f.has('C') {
+			return terminal(c.Colors).diagnostic(64, kind, "-r requires -C", false)
+		}
 		if f.has('C') && f.has('f') {
 			return terminal(c.Colors).diagnostic(64, kind, "-C and -f cannot be combined", false)
 		}
@@ -395,7 +398,7 @@ func cleanDist(ctx context.Context, c config.Settings, f flags, origins []string
 }
 
 func cleanPackages(ctx context.Context, c config.Settings, f flags, b buildOptions) error {
-	if f.has('A') && f.has('C') || f.has('r') && !f.has('C') {
+	if f.has('A') && f.has('C') {
 		return errors.New("invalid pkgclean selection")
 	}
 	p, err := freebsd.RegisteredPool(b.Options, c, 1)
