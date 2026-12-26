@@ -459,3 +459,29 @@ func TestNoCommitKeepsLatestDone(t *testing.T) {
 		}
 	}
 }
+
+func TestTestportDependencyFailure(t *testing.T) {
+	c := runConfig(t)
+	c.Testport = true
+	target := task("target", "a", "b")
+	target.Test = true
+	g, err := Plan([]Task{task("a"), task("b"), target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := false
+	c.Finalize = func(context.Context, map[string]bool) error { published = true; return nil }
+	var tested atomic.Bool
+	count, err := g.Execute(t.Context(), c, func(_ context.Context, _ int, job Task, _ io.Writer) error {
+		if job.Package == "b" {
+			return errors.New("failed dependency")
+		}
+		if job.Test {
+			tested.Store(true)
+		}
+		return nil
+	})
+	if err != nil || count == 0 || published || tested.Load() {
+		t.Fatal(count, err, published, tested.Load())
+	}
+}

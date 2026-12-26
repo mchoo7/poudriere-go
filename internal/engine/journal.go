@@ -56,6 +56,7 @@ type Run struct {
 	CloseBuilders func() error
 	// Finalize runs after the workers drain, before marking a run complete.
 	Finalize            func(context.Context, map[string]bool) error
+	Testport            bool
 	SkipCommitOnFailure bool
 	NoCommit            bool // -NN leaves packages staged and latest-done unchanged
 	Hook                Hook
@@ -660,6 +661,11 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 		return
 	}
 	count = j.counts["failed"] + j.counts["skipped"]
+	if c.Testport && count > 0 {
+		c.NoCommit = true
+		err = writeAtomic(r, build.NoCommitMarker, nil)
+		return
+	}
 	if c.Finalize != nil && !(c.SkipCommitOnFailure && j.counts["failed"] > 0) {
 		if err = j.session.Transition("publishing", "committing:", 0); err != nil {
 			return

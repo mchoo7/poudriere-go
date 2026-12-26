@@ -165,8 +165,10 @@ sed -i '' '/^NO_BUILD=/a\
 RUN_DEPENDS=faildep>0:misc/faildep
 ' "$work/qa/misc/leaky/Makefile"
 rc=0
+before=$(readlink "$repo/.latest")
 run testport -j test -B failed-dep -O qa -o misc/leaky || rc=$?
 test "$rc" = 1
+test "$(readlink "$repo/.latest")" = "$before"
 grep -q 'faildep-1' "$logs/failed-dep/.poudriere.ports.failed"
 sed -i '' '/^RUN_DEPENDS=/d' "$work/qa/misc/leaky/Makefile"
 cat >"$work/etc/poudriere.d/test-default-poudriere.conf" <<'CONF'
