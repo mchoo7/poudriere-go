@@ -385,17 +385,17 @@ func createTree(ctx context.Context, c config.Settings, f flags, base, name stri
 			return 64, e
 		}
 	}
-	if jail && version == "" {
+	if jail && method == "null" {
+		src := cmp.Or(f.get('S'), filepath.Join(f.get('M'), "usr/src"))
+		v, err := sourceRelease(src)
+		if err != nil {
+			return 1, err
+		}
+		if v != "" {
+			version = v
+		}
+	} else if jail && version == "" {
 		switch {
-		case method == "null":
-			data, e := os.ReadFile(filepath.Join(f.get('M'), "bin/freebsd-version"))
-			if e != nil {
-				return 1, e
-			}
-			match := regexp.MustCompile(`(?m)^USERLAND_VERSION="([0-9A-Za-z.+_-]+)"`).FindSubmatch(data)
-			if match != nil {
-				version = string(match[1])
-			}
 		case strings.HasPrefix(method, "git"):
 			version = "main"
 		case strings.HasPrefix(method, "src="):

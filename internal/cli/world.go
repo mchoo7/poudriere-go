@@ -115,16 +115,11 @@ var releaseNumber = regexp.MustCompile(`(?m)^#define[ \t]+__FreeBSD_version[ \t]
 func worldMetadata(ctx context.Context, c config.Settings, mnt, method string) (map[string]string, error) {
 	src := filepath.Join(mnt, "usr/src")
 	info := make(map[string]string)
-	data, err := os.ReadFile(filepath.Join(src, "sys/conf/newvers.sh"))
-	if err != nil && !os.IsNotExist(err) {
+	v, err := sourceRelease(src)
+	if err != nil {
 		return nil, err
 	}
-	vars := map[string]string{}
-	for _, match := range releaseVariable.FindAllSubmatch(data, -1) {
-		vars[string(match[1])] = string(match[2])
-	}
-	if vars["REVISION"] != "" && vars["BRANCH"] != "" {
-		v := vars["REVISION"] + "-" + vars["BRANCH"]
+	if v != "" {
 		header, _ := os.ReadFile(filepath.Join(mnt, "usr/include/sys/param.h"))
 		if m := releaseNumber.FindSubmatch(header); m != nil {
 			v += " " + string(m[1])
@@ -199,4 +194,20 @@ func updateSource(ctx context.Context, c config.Settings, f flags, dir, mnt, met
 		}
 	}
 	return nil
+}
+
+func sourceRelease(src string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(src, "sys/conf/newvers.sh"))
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	vars := map[string]string{}
+	for _, match := range releaseVariable.FindAllSubmatch(data, -1) {
+		vars[string(match[1])] = string(match[2])
+	}
+	if vars["REVISION"] != "" && vars["BRANCH"] != "" {
+		return vars["REVISION"] + "-" + vars["BRANCH"], nil
+
+	}
+	return "", nil
 }

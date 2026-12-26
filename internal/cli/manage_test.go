@@ -185,3 +185,27 @@ func TestLegacyDeletionOwnership(t *testing.T) {
 		}
 	}
 }
+
+func TestImportedJailVersion(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
+	fixture(t, root, "world/bin/freebsd-version", `USERLAND_VERSION="15.1-RELEASE"`)
+	fixture(t, root, "world/usr/bin/make", "")
+	fixture(t, root, "world/etc/login.conf", "")
+	fixture(t, root, "source/sys/conf/newvers.sh", "REVISION=\"16.0\"\nBRANCH=\"CURRENT\"\nexit 1")
+	fixture(t, root, "world/usr/src/sys/conf/newvers.sh", "REVISION=15.2\nBRANCH=STABLE")
+	for _, test := range []struct {
+		name, want string
+		extra      []string
+	}{
+		{"internal", "15.2-STABLE", nil},
+		{"external", "16.0-CURRENT", []string{"-S", root + "/source"}},
+		{"override", "16.0-CURRENT", []string{"-S", root + "/source", "-v", "14.5-RELEASE"}},
+	} {
+		args := append([]string{"-cj", test.name, "-mnull", "-M", root + "/world"}, test.extra...)
+		code, err := manage(t.Context(), config.Options{Etc: root}, "jail", args, false)
+		if code != 0 || err != nil || field(root, "poudriere.d/jails/"+test.name+"/version") != test.want {
+			t.Fatal(test.name, code, err)
+		}
+	}
+}
