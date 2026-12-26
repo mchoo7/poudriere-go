@@ -243,3 +243,17 @@ func TestSourceRegistration(t *testing.T) {
 		t.Fatal(code, err)
 	}
 }
+
+func TestPortsNullUpdate(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
+	dir := root + "/poudriere.d/ports/externalports"
+	fixture(t, dir, "mnt", root+"/tree")
+	fixture(t, dir, "method", "null")
+	fixture(t, dir, "timestamp", "1")
+	fixture(t, root, "poudriere.d/hooks/ports_update.sh", `echo "$PTNAME $1" > "$POUDRIERED/event"`)
+	code, err := manage(t.Context(), config.Options{Etc: root}, "ports", []string{"-u", "-p", "externalports"}, false)
+	if code != 0 || err != nil || field(dir, "timestamp") == "1" || field(root, "poudriere.d/event") != "externalports done" {
+		t.Fatal(code, err)
+	}
+}

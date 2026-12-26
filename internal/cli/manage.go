@@ -334,6 +334,8 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 			err = pkgbase(ctx, f, mnt, version, arch, method, true)
 		case jail && sourceJail(method):
 			err = updateSource(ctx, c, f, dir, mnt, method, arch)
+		case !jail && (method == "null" || method == "none"):
+			message(time.Now(), "Not updating portstree %q with method %s", name, method)
 		case method == "null":
 			return 1, errors.New("update imported directories at their source")
 		case !jail && strings.HasPrefix(method, "git"):
