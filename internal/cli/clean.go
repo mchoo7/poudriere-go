@@ -57,6 +57,9 @@ func clean(ctx context.Context, o config.Options, kind string, args []string) (i
 		if f.has('p') && absent(c.Registry, "ports", o.Tree) {
 			return terminal(c.Colors).missingTree(kind, o.Tree, false)
 		}
+		if f.has('C') && f.has('f') {
+			return terminal(c.Colors).diagnostic(64, kind, "-C and -f cannot be combined", false)
+		}
 		if !f.has('a') && !f.has('A') && !f.has('f') && len(rest) == 0 {
 			return terminal(c.Colors).diagnostic(64, kind, "no packages specified", false)
 		}

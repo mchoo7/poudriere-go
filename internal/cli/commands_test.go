@@ -293,3 +293,16 @@ func TestFreeBSDNanosecondFormats(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestPkgcleanInvalidSelection(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
+	fixture(t, root, "poudriere.d/jails/j/arch", "amd64")
+	fixture(t, root, "list", "misc/demo")
+	for _, args := range [][]string{{"-C", "-f", root + "/list"}} {
+		code, err := clean(t.Context(), config.Options{Etc: root}, "pkgclean", append([]string{"-j", "j"}, args...))
+		if code != 64 {
+			t.Errorf("%v: %d %v", args, code, err)
+		}
+	}
+}
