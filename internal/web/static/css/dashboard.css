@@ -1,0 +1,54 @@
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--gap);margin-top:24px}
+.metric{padding:19px 21px;color:var(--secondary);font-weight:500}
+.metric strong{display:block;color:var(--text);font-size:29px;letter-spacing:-.035em;margin-top:6px;line-height:1.25}
+.metric .icon{float:right;width:40px;height:40px;padding:9px;border-radius:10px;color:var(--ink);background:color-mix(in srgb,var(--ink) 9%,var(--panel))}
+.summary{padding:22px}
+.summary .headline{margin-top:16px;color:var(--secondary);font-size:13px}
+.summary strong{color:var(--text);font-size:28px;letter-spacing:-.03em}
+.summary .progress{height:12px}
+.legend,.metadata{display:flex;gap:10px 22px;flex-wrap:wrap;font-size:13px;color:var(--secondary);margin-top:18px}
+.legend b,.metadata code{color:var(--text)}
+.legend span::before{border-radius:2px;width:9px;height:9px}
+.metadata{border-top:1px solid var(--line);padding-top:14px;overflow-wrap:anywhere}
+.blocker,.workers,.terminal pre{border-top:1px solid var(--line)}
+.blocker{display:flex;gap:10px 20px;align-items:center;padding:12px 22px;font-size:13px;flex-wrap:wrap;overflow-wrap:anywhere}
+.blocker span{color:var(--secondary)}
+.blocker :last-child{margin-left:auto}
+.workers{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1px;background:var(--line)}
+.worker{display:grid;align-content:start;gap:6px;background:var(--panel);padding:16px 22px;font-size:13px;overflow-wrap:anywhere}
+.worker span,.worker .spread code{color:var(--secondary)}
+.detail{white-space:normal;min-width:180px;overflow-wrap:anywhere}
+.dependency-chain{list-style:none;margin:8px 0 2px;padding:0;color:var(--secondary)}
+.dependency-chain li{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:center;gap:6px;min-height:32px}
+.dependency-chain svg{width:20px;height:100%;overflow:visible;stroke:currentColor;stroke-width:1.5;fill:none}
+.dependency-chain circle{fill:var(--panel)}
+.dependency-chain li:last-child circle{fill:currentColor}
+.dependency-chain li:last-child code{font-weight:600;color:var(--text)}
+.dependency-chain li:last-child .outgoing{display:none}
+.terminal pre{max-height:65vh;overflow:auto;background:#141921;color:#dbe6f1;padding:20px;margin:0;tab-size:4;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:850px){.metrics{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:600px){
+    .metric,.summary{padding:14px}
+    .metric{font-size:12px}
+    .metric .icon{width:22px;height:22px;padding:3px}
+    .metric strong{font-size:23px}
+}
+@media print{.scroll{overflow:visible}table{white-space:normal;overflow-wrap:anywhere;table-layout:fixed}.detail{min-width:0}section{overflow:visible}}
+/* Stack each build on a phone so its status and progress stay visible. */
+@media(max-width:760px){
+    .build-list{
+        display:block;
+        & thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+        & tbody{display:block}
+        & tr{display:grid;grid-template-columns:1fr auto;gap:8px 12px;padding:16px;border-top:1px solid var(--line)}
+        & td{display:block;padding:0;border:0;white-space:normal;overflow-wrap:anywhere;min-width:0}
+        & td:nth-child(3){grid-area:1/2;text-align:right}
+        & td:nth-child(2),& .progress-cell{grid-column:1/-1;width:auto}
+        & td:nth-child(5)::before{content:"Built " ;color:var(--secondary)}
+        & td:nth-child(6)::before{content:"Failed ";color:var(--secondary)}
+        & td:nth-child(7){grid-area:2/2;text-align:right}
+        & td:nth-child(2){grid-column:1}
+        & td:nth-child(6){text-align:right}
+        & td:last-child{display:none}
+    }
+}

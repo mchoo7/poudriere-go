@@ -1,0 +1,26 @@
+#!/bin/sh
+# PROVIDE: poudriere_web
+# REQUIRE: NETWORKING LOGIN
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+
+name=poudriere_web
+rcvar=poudriere_web_enable
+load_rc_config "$name"
+
+: ${poudriere_web_enable:=NO}
+: ${poudriere_web_account:=www}
+: ${poudriere_web_program_path:=@prefix@/bin/poudriere}
+: ${poudriere_web_listen:=127.0.0.1:8080}
+: ${poudriere_web_root:=/usr/local/poudriere/data/logs/bulk}
+
+pidfile="/var/run/${name}.pid"
+command=/usr/sbin/daemon
+procname="$poudriere_web_program_path"
+required_dirs="$poudriere_web_root"
+command_args="-f -p ${pidfile} -u ${poudriere_web_account} \
+    ${poudriere_web_program_path} web --listen ${poudriere_web_listen} \
+    --root \"${poudriere_web_root}\""
+
+run_rc_command "$1"

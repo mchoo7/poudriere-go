@@ -1,0 +1,28 @@
+Usage: poudriere [-ANv] [-e etcdir] [-s var[=value]] command [options]
+
+Options:
+    -A           -- Force colors, even if not in a TTY
+    -e etcdir    -- Specify an alternate etc/ dir where poudriere configuration
+                    resides.
+    -N           -- Disable colors
+    -s var       -- Inherit var default from environment.
+    -s var=value -- Set var default to given value.
+    -v           -- Be verbose; show more information. Use twice to enable
+                    debug output
+Commands:
+    audit        -- Audit the packages in the repository
+    bulk         -- Generate packages for given ports
+    distclean    -- Remove old distfiles
+    daemon       -- Launch the poudriere daemon
+    help         -- Show usage
+    image        -- Generate images
+    jail         -- Manage the jails used by poudriere
+    logclean     -- Remove old logfiles
+    ports        -- Create, update or delete the portstrees used by poudriere
+    pkgclean     -- Remove packages that are no longer needed
+    options      -- Configure ports options
+    queue        -- Queue a build request
+    repo         -- Regenerate repository
+    status       -- Get the status of builds
+    testport     -- Launch a test build of a given port
+    version      -- Show the version of poudriere

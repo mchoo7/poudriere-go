@@ -1,0 +1,8 @@
+# Peer access is denied unless granted by a matching rule.
+socket "/var/run/poudriered.sock"
+pidfile "/var/run/poudriered.pid"
+logs "/var/log/poudriered"
+
+operation "*" { user "root" }
+command bulk { user "root" }
+command testport { user "root" }

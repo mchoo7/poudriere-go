@@ -1,0 +1,32 @@
+{{define "badge"}}<span class="badge {{lower .}}">{{.}}</span>{{end}}
+{{define "progress"}}
+<svg class="progress" viewBox="0 0 100 1" preserveAspectRatio="none" role="img" aria-label="{{.Percent}}% complete">
+{{range segments .}}{{if .N}}<rect class="{{.Key}}" x="{{.Start}}" width="{{.Width}}" height="1"><title>{{.Label}} · {{.N}}</title></rect>{{end}}{{end}}
+</svg>
+{{end}}
+{{define "filters"}}
+<form method="get" class="filters" role="search">
+{{if .Master}}<input type="hidden" name="mastername" value="{{.Master}}">{{end}}
+{{if .Build}}<input type="hidden" name="build" value="{{.Name}}">{{end}}
+{{with .Query.Get "sort"}}<input type="hidden" name="sort" value="{{.}}">{{end}}
+<label class="search">{{template "icon" "search"}}<input type="search" name="q" aria-label="Search" placeholder="{{if .Build}}Search packages{{else}}Search builds{{end}}" value="{{.Query.Get "q"}}"></label>
+<select name="status" aria-label="Status"><option value="">All statuses</option>
+{{if .Build}}{{range results}}<option {{if eq ($.Query.Get "status") .}}selected{{end}} value="{{.}}">{{.}}</option>{{end}}
+{{else}}{{range states}}<option {{if eq ($.Query.Get "status") .}}selected{{end}}>{{.}}</option>{{end}}{{end}}
+</select>
+<button type="submit">Filter</button>
+{{if or (.Query.Get "q") (.Query.Get "status")}}<a href="{{if .Build}}{{buildURL .Master .Name}}{{else if .Master}}/jail.html?mastername={{.Master}}{{else}}?{{end}}">Clear</a>{{end}}
+</form>
+{{end}}
+{{define "pager"}}
+{{if .Total}}<footer><span>{{human .First}}–{{human .Last}} of {{human .Total}}</span>
+<div>{{if .Prev}}<a class="button" href="{{.Prev}}">Previous</a>{{end}}
+{{if .Next}}<a class="button" href="{{.Next}}">Next</a>{{end}}</div></footer>{{end}}
+{{end}}
+{{define "stats"}}
+<div class="metrics">
+<div class="metric running">{{template "icon" "activity"}}<span>Running</span><strong>{{human .Running}}</strong></div>
+<div class="metric completed">{{template "icon" "check"}}<span>Completed</span><strong>{{human .Completed}}</strong></div>
+<div class="metric failed">{{template "icon" "fail"}}<span>Failed</span><strong>{{human .Failed}}</strong></div>
+<div class="metric">{{template "icon" "box"}}<span>Packages built</span><strong>{{human .Ports}}</strong></div>
+</div>{{end}}

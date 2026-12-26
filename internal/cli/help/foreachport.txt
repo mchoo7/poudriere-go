@@ -1,0 +1,16 @@
+poudriere foreachport [options] [-f file] /path/to/script [args]
+
+Parameters:
+    -a          -- Run on all ports (default)
+    -f file     -- Get the list of ports to keep from a file
+    [ports...]  -- List of ports to keep on the command line
+
+Options:
+    -j jail     -- Which jail to use
+    -J n        -- Run n jobs in parallel (Defaults to the number of
+                   CPUs times 1.25)
+    -n          -- Dry run
+    -p tree     -- Which ports tree to use for packages
+    -v          -- Be verbose; show more information. Use twice to enable
+                   debug output
+    -z set      -- Specify which SET to use for packages

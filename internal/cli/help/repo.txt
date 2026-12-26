@@ -1,0 +1,7 @@
+poudriere repo [options]
+
+Options:
+    -j jail     -- Which jail to use for packages
+    -NN         -- Do not commit/publish package repository
+    -p tree     -- Which ports tree to use for packages
+    -z set      -- Specify which SET to use for packages

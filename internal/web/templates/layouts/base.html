@@ -1,0 +1,37 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Poudriere</title>
+{{if .Static}}<style>{{.CSS}}</style>{{else}}
+<link rel="stylesheet" href="/static/css/theme.css">
+<link rel="stylesheet" href="/static/css/layout.css">
+<link rel="stylesheet" href="/static/css/components.css">
+<link rel="stylesheet" href="/static/css/dashboard.css">
+<script type="module" src="/static/js/events.js"></script>{{end}}
+</head>
+<body data-kind="{{.Kind}}" data-master="{{.Master}}" data-build="{{.Name}}" data-file="{{.File}}">
+{{template "icons"}}
+<header><div class="wrap bar">
+{{if .Static}}<strong class="brand">{{template "icon" "mark"}}Poudriere</strong><span>Build report</span>{{else}}
+<a href="/" class="brand">{{template "icon" "mark"}}Poudriere</a>
+<nav aria-label="Main">
+<a href="/" {{if eq .Kind "overview"}}aria-current="page"{{end}}>{{template "icon" "grid"}}Overview</a>
+<a href="/history" {{if eq .Kind "history"}}aria-current="page"{{end}}>{{template "icon" "history"}}Build history</a>
+</nav>
+<div class="actions"><span class="connection" id="connection" role="status">Snapshot</span>
+<button hidden type="button" id="theme" aria-label="Toggle color theme" title="Toggle color theme">{{template "icon" "moon"}}{{template "icon" "sun"}}</button></div>
+{{end}}
+</div></header>
+<main class="wrap" id="content">
+{{if or (eq .Kind "build") (eq .Kind "log") (eq .Kind "jail")}}
+{{if not .Static}}<div class="crumb"><a href="/">Overview</a> {{template "icon" "go"}}
+{{if eq .Kind "jail"}}Jail{{else}}<a href="/jail.html?mastername={{.Master}}">{{.Master}}</a>
+{{if eq .Kind "log"}}{{template "icon" "go"}} <a href="{{buildURL .Master .Name}}">{{.Name}}</a>{{end}}{{end}}</div>{{end}}
+{{end}}
+{{if eq .Kind "build"}}{{template "build" .}}
+{{else if eq .Kind "log"}}{{template "log" .}}
+{{else}}{{template "history" .}}{{end}}
+</main>
+</body></html>{{end}}

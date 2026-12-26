@@ -1,0 +1,8 @@
+{{define "log"}}
+<h1>{{.File}}</h1>
+<section class="terminal">
+<div class="section-head"><h2>Build log</h2>
+<div class="actions"><label hidden id="follow-control"><input type="checkbox" id="follow" checked> Follow</label>
+<a class="button" href="/data/{{.Master}}/{{.Name}}/logs/{{.File}}">Full log</a></div></div>
+<pre id="log" tabindex="0">{{.Log}}</pre>
+</section>{{end}}

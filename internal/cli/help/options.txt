@@ -1,0 +1,18 @@
+poudriere options [options] [-f file|cat/port ...]
+
+Parameters:
+    -f file     -- Give the list of ports to set options
+    [ports...]  -- List of ports to set options on
+
+Options:
+    -a arch     -- Indicates the TARGET_ARCH if no jail is specified. Such as i386
+                   or amd64. Format of TARGET.TARGET_ARCH is also supported.
+    -c          -- Use 'make config' target
+    -C          -- Use 'make config-conditional' target (default)
+    -j name     -- Run on the given jail
+    -o name     -- Specify name of options directory to write to
+    -p tree     -- Specify on which ports tree the configuration will be done
+    -n          -- Do not configure/show/remove options of dependencies
+    -r          -- Remove port options instead of configuring them
+    -s          -- Show port options instead of configuring them
+    -z set      -- Specify which SET to use

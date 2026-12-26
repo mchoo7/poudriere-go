@@ -1,0 +1,67 @@
+.Dd December 24, 2026
+.Dt POUDRIERE-WEB 8
+.Os
+.Sh NAME
+.Nm "poudriere web"
+.Nd serve build history and logs or export a standalone build report
+.Sh SYNOPSIS
+.Nm
+.Op Fl -root Ar directory
+.Op Fl -listen Ar address
+.Nm
+.Op Fl -root Ar directory
+.Fl -master Ar mastername
+.Op Fl -build Ar name
+.Fl -export Ar file
+.Sh DESCRIPTION
+.Nm
+reads existing Poudriere bulk logs.
+It runs independently of building, repository publication and the queue daemon.
+Run the HTTP service as an unprivileged user with read access to the log tree.
+No separate web server is required.
+.Pp
+The options are as follows.
+.Bl -tag -width indent
+.It Fl -root Ar directory
+Use the directory containing the master directories.
+This bypasses shell configuration.
+Otherwise, the command reads the trusted local configuration at startup and
+uses the bulk log directory under
+.Va POUDRIERE_DATA .
+The global options
+.Fl e
+and
+.Fl s
+must precede the subcommand.
+.It Fl -listen Ar address
+Listen on the given host and TCP port.
+The default is
+.Li 127.0.0.1:8080 .
+.It Fl -export Ar file
+Write a self-contained HTML report and exit.
+Use
+.Sq -
+to write to standard output.
+Existing files are never overwritten.
+The report contains package results without log contents.
+.It Fl -master Ar mastername
+Select a master directory for export.
+.It Fl -build Ar name
+Select a build for export.
+The default is
+.Li latest .
+.El
+.Sh EXAMPLES
+.Bd -literal -offset indent
+poudriere web --root /usr/local/poudriere/data/logs/bulk
+poudriere web --master 15amd64-default --build latest-done --export build.html
+.Ed
+.Sh SEE ALSO
+.Xr poudriere 8 ,
+.Xr poudriere-bulk 8 ,
+.Xr poudriere-status 8
+.Sh SECURITY CONSIDERATIONS
+The service provides read access to build information and log contents
+without authentication.
+Logs can contain sensitive information.
+Restrict access to trusted users.

@@ -1,0 +1,26 @@
+poudriere pkgclean [options] [-f file|cat/port ...]
+
+Parameters:
+    -A          -- Remove all packages
+    -a          -- Keep all known ports
+    -f file     -- Get the list of ports to keep from a file
+    [ports...]  -- List of ports to keep on the command line
+
+Options:
+    -C          -- Delete packages listed on command line rather than keep
+    -j jail     -- Which jail to use for packages
+    -J n        -- Run n jobs in parallel (Defaults to the number of
+                   CPUs times 1.25)
+    -n          -- Do not actually remove anything, just show what would be
+                   removed
+    -N          -- Do not build the package repository when clean completed
+    -NN         -- Do not commit/publish package repository when clean completed
+    -O overlays -- Specify extra ports trees to overlay
+    -p tree     -- Which ports tree to use for packages
+    -r          -- With -C delete reverse dependencies too
+    -R          -- Clean RESTRICTED packages after building
+    -u          -- Force rebuilding and signing the repo
+    -v          -- Be verbose; show more information. Use twice to enable
+                   debug output
+    -y          -- Assume yes when deleting and do not confirm
+    -z set      -- Specify which SET to use for packages

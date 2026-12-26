@@ -1,0 +1,18 @@
+poudriere status [options]
+
+Options:
+    -a          -- Show all builds, not just latest. This implies -f.
+    -f          -- Show finished builds as well. This is default
+                   if -a, -B or -r are specified.
+    -b          -- Display status of each builder for the matched build.
+    -B name     -- What buildname to use (must be unique, defaults to
+                   "latest"). This implies -f.
+    -c          -- Compact output (shorter headers and no logs/url)
+    -H          -- Script mode. Do not print headers and separate fields by a
+                   single tab instead of arbitrary white space.
+    -j name     -- Run on the given jail
+    -p tree     -- Specify on which ports tree to match for the build.
+    -l          -- Show logs instead of URL.
+    -r          -- Show results. This implies -f.
+    -z set      -- Specify which SET to match for the build. Use '0' to only
+                   match on empty sets.

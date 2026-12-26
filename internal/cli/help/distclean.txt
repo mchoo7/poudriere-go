@@ -1,0 +1,18 @@
+poudriere distclean [options] [-a|-f file|cat/port ...]
+
+Parameters:
+    -a          -- Clean the whole ports tree
+    -f file     -- Get the list of ports to clean from a file
+    [ports...]  -- List of ports to clean on the command line
+
+Options:
+    -J n        -- Run n jobs in parallel (Defaults to the number of CPUs
+                   times 1.25)
+    -p tree     -- Specify which ports tree to use for comparing to distfiles.
+                   Can be specified multiple times. (Defaults to the 'default'
+                   tree)
+    -n          -- Do not actually remove anything, just show what would be
+                   removed
+    -v          -- Be verbose; show more information. Use twice to enable
+                   debug output
+    -y          -- Assume yes when deleting and do not prompt for confirmation

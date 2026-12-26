@@ -1,0 +1,6 @@
+poudriere daemon [options]
+
+Options:
+    -n        -- Do not daemonise
+    -p        -- Override the pidfile location
+    -k        -- Kill the running daemon

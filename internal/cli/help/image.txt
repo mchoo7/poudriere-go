@@ -1,0 +1,36 @@
+poudriere image [parameters] [options]
+
+Parameters:
+    -j jail         -- Jail
+    -t type         -- Type of image can be one of
+                    -- hybridiso, iso, iso+mfs, iso+zmfs, usb, usb+mfs, usb+zmfs,
+                       rawdisk, zrawdisk, tar, firmware, rawfirmware,
+                       dump, zfs+[raw|gpt|send[+full[+be]]], zsnapshot
+
+Options:
+    -A post-script  -- Source this script after populating the $WRKDIR/world
+                       directory to apply customizations before exporting the
+                       final image.
+    -b              -- Place the swap partition before the primary partition(s)
+    -B pre-script   -- Source this script instead of using the defaults to setup
+                       the disk image and mount it to $WRKDIR/world before
+                       installing the contents to the image
+    -c overlaydir   -- The content of the overlay directory will be copied into
+                       the image. Owners and permissions will be overwritten if
+                       an <overlaydir>.mtree file is found
+    -C compatibility -- ZFS pool compatibility string for ZFS-based image types
+    -f packagelist  -- List of packages to install
+    -h hostname     -- The image hostname
+    -i originimage  -- Origin image name
+    -m overlaydir   -- Build a miniroot image as well (for tar type images), and
+                       overlay this directory into the miniroot image
+    -n imagename    -- The name of the generated image
+    -o outputdir    -- Image destination directory
+    -p portstree    -- Ports tree
+    -P pkgbase      -- List of pkgbase packages to install
+    -R flags        -- ZFS Replication Flags
+    -s size         -- Set the image size
+    -S snapshotname -- Snapshot name
+    -w size         -- Set the size of the swap partition
+    -X excludefile  -- File containing the list in cpdup format
+    -z set          -- Set

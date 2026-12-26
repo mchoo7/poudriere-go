@@ -1,0 +1,46 @@
+{{define "build"}}
+{{$b := .Build}}
+<div class="headline"><h1>{{.Name}}</h1>{{template "badge" $b.State}}</div>
+<p class="subtitle">{{.Master}} · {{date $b.Started}}{{with $b.GitHash}} · <code>{{.}}</code>{{end}}</p>
+<section class="summary">
+<div class="spread"><h2>Build progress</h2><span class="mono" {{if and $b.Active $b.Started}}data-elapsed="{{$b.Seconds}}"{{end}}>{{duration $b.Seconds}}</span></div>
+<div class="headline"><strong>{{$b.Percent}}%</strong> <span>{{human $b.Done}} of {{human $b.Total}} packages</span></div>
+{{template "progress" $b.Summary}}
+<div class="legend">{{range segments $b.Summary}}<span class="{{.Key}}">{{.Label}} <b>{{human .N}}</b></span>{{end}}</div>
+{{if or $b.Status $b.Snap}}<div class="metadata">{{with $b.Status}}<span>Phase <code>{{.}}</code></span>{{end}}{{with $b.Snap.loadavg}}<span>Load <code>{{.}}</code></span>{{end}}{{with $b.Snap.swapinfo}}<span>Swap <code>{{.}}</code></span>{{end}}</div>{{end}}
+</section>
+{{if and $b.Jobs $b.Active}}{{template "builders" .}}{{end}}
+{{if .Blockers}}<section><div class="section-head"><h2>{{template "icon" "chain"}}Top blockers</h2></div>
+{{range .Blockers}}<div class="blocker">
+{{if $.Static}}<code>{{.Package}}</code>{{else}}<a class="mono" href="{{$.Link "q" .Package}}">{{.Package}}</a>{{end}}
+<span>{{.Detail}}</span>
+{{if $.Static}}<b>{{.Impact}} skipped</b>{{else}}<a href="{{buildURL $.Master $.Name}}&amp;status=skipped&amp;q={{.Package}}">{{.Impact}} skipped</a>{{end}}
+</div>{{end}}</section>{{end}}
+<section>
+<div class="section-head"><h2>Packages <span class="count">{{if .Static}}{{len .Ports}}{{else}}{{human .Pager.Total}}{{end}}</span></h2>
+{{if not .Static}}{{template "filters" .}}{{end}}</div>
+{{if .Ports}}<div class="scroll"><table>
+<thead><tr>{{if .Static}}<th>Package</th><th>Origin</th><th>Status</th><th>Details</th><th>Elapsed</th>{{if .LogRoot}}<th>Log</th>{{end}}{{else}}
+<th><a href="{{.Sort "package"}}">Package</a></th><th><a href="{{.Sort "origin"}}">Origin</a></th><th><a href="{{.Sort "status"}}">Status</a></th><th>Details</th><th><a href="{{.Sort "elapsed"}}">Elapsed</a></th><th>Log</th>{{end}}</tr></thead>
+<tbody>{{range .Ports}}<tr>
+<td class="mono">{{.Package}}</td><td class="mono">{{.Origin}}{{if .Flavor}}@{{.Flavor}}{{end}}</td>
+<td>{{template "badge" .Result}}</td>
+<td class="detail">{{if .Depends}}<details data-package="{{.Package}}"><summary>{{.Detail}}</summary>
+{{template "dependency-chain" (chain $.Chains .Package)}}</details>
+{{else}}{{.Detail}}{{end}}</td>
+<td class="mono">{{if .Elapsed}}{{duration (number .Elapsed)}}{{else}}—{{end}}</td>
+{{if $.LogRoot}}<td>{{if or (eq .Result "built") (eq .Result "failed") (eq .Result "fetched")}}<a href="{{$.LogRoot}}{{.Package}}.log">View</a>{{else}}—{{end}}</td>
+{{else if not $.Static}}<td>{{if and (ne .Result "queued") (ne .Result "skipped") (ne .Result "inspected")}}<a href="{{logURL $.Master $.Name .Package}}">View</a>{{else}}—{{end}}</td>{{end}}
+</tr>{{end}}</tbody></table></div>{{else}}<div class="empty">No matching packages</div>{{end}}
+{{template "pager" .Pager}}
+</section>
+{{end}}
+
+{{define "builders"}}
+<section><div class="section-head"><h2>Builders <span class="count">{{len .Build.Jobs}}</span></h2></div>
+<div class="workers">{{range .Build.Jobs}}
+<div class="worker"><div class="spread"><b>Builder {{.ID}}</b><code {{if .Started}}data-elapsed="{{jobTime $.Build .}}"{{end}}>{{jobTime $.Build .}}</code></div>
+{{if .Package}}{{if $.Static}}<code>{{.Package}}</code>{{else}}<a class="mono" href="{{logURL $.Master $.Name .Package}}">{{.Package}}</a>{{end}}{{end}}
+<span>{{.Status}}</span></div>
+{{end}}</div></section>
+{{end}}

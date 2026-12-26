@@ -1,0 +1,25 @@
+{{define "history"}}
+<h1>{{.Title}}</h1>
+<p class="subtitle">{{if eq .Kind "overview"}}Latest build for each jail, ports tree and set.{{else if .Master}}Build history for this jail, ports tree and set.{{else}}All builds across jails, ports trees and sets.{{end}}</p>
+{{template "stats" .Stats}}
+<section>
+<div class="section-head"><h2>{{if eq .Kind "overview"}}Latest builds{{else}}Builds{{end}} <span class="count">{{human .Pager.Total}}</span></h2>{{template "filters" .}}</div>
+{{if .Builds}}
+<div class="scroll"><table class="build-list">
+<thead><tr><th><a href="{{.Sort "master"}}">Jail / Tree / Set</a></th><th><a href="{{.Sort "name"}}">Build</a></th><th><a href="{{.Sort "status"}}">Status</a></th><th>Progress</th><th>Built</th><th><a href="{{.Sort "failed"}}">Failed</a></th><th>Elapsed</th><th></th></tr></thead>
+<tbody>{{range .Builds}}<tr>
+<td><a class="primary" href="/jail.html?mastername={{.Master}}">{{if .Jail}}{{.Jail}}{{else}}{{.Master}}{{end}}</a>{{if .Tree}}<small>{{.Tree}}{{if .Set}} · {{.Set}}{{end}}</small>{{end}}</td>
+<td><a class="mono" href="{{buildURL .Master .Name}}">{{.Name}}</a><small>{{date .Started}}</small></td>
+<td>{{template "badge" .State}}</td>
+<td class="progress-cell"><div class="spread"><span>{{human .Done}} / {{human .Total}}</span><b>{{.Percent}}%</b></div>{{template "progress" .}}</td>
+<td>{{human (.Count "built")}}</td>
+<td>{{if .Count "failed"}}<a class="danger" href="{{buildURL .Master .Name}}&amp;status=failed">{{human (.Count "failed")}}</a>{{else}}0{{end}}</td>
+<td class="mono" {{if and .Active .Started}}data-elapsed="{{.Seconds}}"{{end}}>{{duration .Seconds}}</td>
+<td><a class="arrow" href="{{buildURL .Master .Name}}" aria-label="View {{.Name}}">{{template "icon" "go"}}</a></td>
+</tr>{{end}}</tbody>
+</table></div>
+{{else}}<div class="empty">{{template "icon" "server"}}<h2>{{if or (.Query.Get "q") (.Query.Get "status")}}No matching builds{{else}}No builds yet{{end}}</h2>
+{{if eq .Kind "overview"}}<p>Check <a href="/history">build history</a> for builds without a latest link.</p>{{end}}</div>{{end}}
+{{template "pager" .Pager}}
+</section>
+{{end}}

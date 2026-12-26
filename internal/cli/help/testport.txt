@@ -1,0 +1,39 @@
+poudriere testport [parameters] [options]
+
+Parameters:
+    -j jailname -- Run inside the given jail
+    [-o] origin   -- Specify an origin in the portstree
+
+Options:
+    -B name     -- What buildname to use (must be unique, defaults to
+                   YYYY-MM-DD_HH:MM:SS). Resuming a previous build will not
+                   retry built/failed/skipped/ignored packages.
+    -b branch   -- Branch to choose for fetching packages from official
+                   repositories: valid options are: latest, quarterly,
+                   release_*, or a url.
+    -c          -- Run make config for the given port
+    -i          -- Interactive mode. Enter jail for interactive testing and
+                   automatically cleanup when done.
+    -I          -- Advanced Interactive mode. Leaves jail running with port
+                   installed after test.
+    -J n[:p]    -- Run n jobs in parallel for dependencies, and optionally
+                   run a different number of jobs in parallel while preparing
+                   the build. (Defaults to the number of CPUs for n and
+                   1.25 times n for p)
+    -k          -- Don't consider failures as fatal; find all failures.
+    -n          -- Dry-run. Show what will be done, but do not build
+                   any packages.
+    -N          -- Do not build package repository when build is completed
+    -NN         -- Do not commit/publish package repository when build is completed
+    -O overlays -- Specify extra ports trees to overlay
+    -p tree     -- Specify the path to the ports tree
+    -P          -- Use custom prefix
+    -S          -- Don't recursively rebuild packages affected by other
+                   packages requiring incremental rebuild. This can result
+                   in broken packages if the ones updated do not retain
+                   a stable ABI.
+    -T          -- Try to build a BROKEN port (but not broken dependencies)
+    -v          -- Be verbose; show more information. Use twice to enable
+                   debug output
+    -w          -- Save WRKDIR on failed builds
+    -z set      -- Specify which SET to use

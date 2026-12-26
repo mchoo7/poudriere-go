@@ -1,0 +1,8 @@
+poudriere audit [-z <set>] [-p <ports tree>] -j <jail>
+
+Options:
+    -j name     -- Run on the given jail
+    -p tree     -- Specify which ports tree to use for comparing to distfiles.
+                   Can be specified multiple times. (Defaults to the 'default'
+                   tree)
+    -z set      -- Specify which SET to use
