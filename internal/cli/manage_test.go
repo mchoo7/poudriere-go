@@ -156,3 +156,32 @@ func TestJailRenameInvalidatesCache(t *testing.T) {
 		t.Fatal("removed mount")
 	}
 }
+
+func TestLegacyDeletionOwnership(t *testing.T) {
+	for _, kind := range []string{"jail", "ports"} {
+		for _, custom := range []bool{true, false} {
+			root := t.TempDir()
+			fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
+			dir, opt := "jails", "-j"
+			if kind == "ports" {
+				dir, opt = "ports", "-p"
+			}
+			mnt := root + "/" + dir + "/legacy"
+			if custom {
+				mnt = root + "/checkout"
+			}
+			fixture(t, mnt, "keep", "data")
+			reg := root + "/poudriere.d/" + dir + "/legacy"
+			for k, v := range map[string]string{"mnt": mnt, "method": "git+https", "created_fs": "1"} {
+				fixture(t, reg, k, v)
+			}
+			rc, err := manage(t.Context(), config.Options{Etc: root}, kind, []string{"-dy", opt, "legacy"}, false)
+			if rc != 0 || err != nil {
+				t.Fatal(rc, err)
+			}
+			if _, err := os.Stat(mnt); os.IsNotExist(err) == custom {
+				t.Fatal(kind, custom, err)
+			}
+		}
+	}
+}

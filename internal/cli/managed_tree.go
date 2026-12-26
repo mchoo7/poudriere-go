@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+
+	"poudriere/internal/config"
 )
 
 // During creation, keep the identity of both the new directory and the
@@ -127,4 +129,31 @@ func (t managedTree) destroyDataset(ctx context.Context) error {
 		}
 	}
 	return runTool(ctx, "/sbin/zfs", "destroy", t.dataset)
+}
+
+// Shell registrations have no managed path. Only adopt their default
+// location with creation evidence. Custom paths require explicit ownership.
+func ownedTree(c config.Settings, dir, mnt, method string) (string, bool) {
+	fs := field(dir, "fs")
+	if managed := field(dir, "managed"); managed != "" {
+		return fs, managed == mnt
+	}
+	kind, name := filepath.Base(filepath.Dir(dir)), filepath.Base(dir)
+	if !filepath.IsAbs(c.Base) || c.Base == "/" || mnt != filepath.Join(c.Base, kind, name) || method == "" || method == "null" || method == "none" {
+		return "", false
+	}
+	created := field(dir, "created_fs")
+	if created != "1" && !(kind == "jails" && created == "" && method != "-" && field(dir, "arch") != "" && field(dir, "version") != "" && field(dir, "timestamp") != "") {
+		return "", false
+	}
+	expected := filepath.Join(c.Zpool, c.Zroot, kind, name)
+	if fs != "" && fs != "none" && (c.Zpool == "" || fs != expected) {
+		return "", false
+	}
+	// Shell ports registrations omit fs. Only infer it for an actual ZFS
+	// mount whose dataset and mountpoint match the configuration.
+	if kind == "ports" && fs == "" && c.Zpool != "" && !c.NoZFS {
+		fs = expected
+	}
+	return fs, true
 }

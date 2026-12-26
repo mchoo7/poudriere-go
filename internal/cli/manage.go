@@ -310,11 +310,14 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 				return 1, e
 			}
 		}
-		// Imported data is never owned by this registration. A legacy registry
-		// can point anywhere, including a live host source or ports checkout.
-		if method != "null" && !f.has('k') && field(dir, "managed") == mnt {
-			if err := removeManaged(ctx, mnt, field(dir, "fs")); err != nil {
-				return 1, err
+		if method != "null" && method != "none" && !f.has('k') {
+			dataset, owned := ownedTree(c, dir, mnt, method)
+			if !owned {
+				terminal(c.Colors).notice("[00:00:00]", c.Colors.Warn, "Warning", "Cannot verify ownership, preserving "+mnt, false)
+			} else if _, err := os.Lstat(mnt); !os.IsNotExist(err) || dataset != "" && dataset != "none" {
+				if err := removeManaged(ctx, mnt, dataset); err != nil {
+					return 1, err
+				}
 			}
 		}
 		return result(os.RemoveAll(dir))
