@@ -174,6 +174,39 @@ for archive in pkg-2.1.0 subpkg-plain-1.0 subpkg-plain-extra-1.0 subpkg-dep-1.0;
     test -s "$repo/All/$archive.pkg"
 done
 reference status -afHc | grep -q second
+# Exercise an interrupted atomic repository independently of the live tree.
+live=$(readlink "$repo/.latest")
+done_link=$(readlink "$logs/latest-done")
+for cli in reference candidate; do
+    mkdir "$repo/.building"
+    cp -Rp "$repo/.latest/." "$repo/.building/"
+    "$cli" pkgclean -j migration -Ay
+    test ! -e "$repo/.building/All/pkg-2.1.0.pkg"
+    test -s "$repo/.latest/All/pkg-2.1.0.pkg"
+    test "$(readlink "$repo/.latest")" = "$live"
+    mv "$repo/.building" "$work/cleaned-$cli"
+done
+# Fail before publishing a maintenance generation. A retry must not
+# inherit a leaked private stage or change the current repository.
+mkdir -p "$etc/poudriere.d/hooks"
+echo 'exit 1' >"$etc/poudriere.d/hooks/pkgrepo.sh"
+if candidate repo -j migration; then exit 1; fi
+rm "$etc/poudriere.d/hooks/pkgrepo.sh"
+test "$(readlink "$repo/.latest")" = "$live"
+test -z "$(find "$repo" -maxdepth 1 -name '.real_repo-*' -print)"
+reference bulk -NN -j migration -O subpkg -B shell-pending misc/subpkg-dep
+test "$(readlink "$logs/latest-done")" = "$done_link"
+candidate bulk -NN -j migration -O subpkg -B go-pending misc/subpkg-dep
+test "$(readlink "$logs/latest-done")" = "$done_link"
+test -s "$repo/.real_go-pending/All/pkg-2.1.0.pkg"
+cmp "$repo/.building/All/pkg-2.1.0.pkg" "$repo/.real_go-pending/All/pkg-2.1.0.pkg"
+test "$(cat "$logs/go-pending/.poudriere.stats_built")" -lt 3
+test "$(readlink "$repo/.latest")" = "$live"
+candidate bulk -j migration -O subpkg -B cross-name misc/subpkg-dep
+test "$(readlink "$logs/latest-done")" = cross-name
+test ! -e "$repo/.building"
+test -d "$repo/.resumed_cross-name"
+echo "Unpublished package cleanup and cross-name recovery passed"
 # Resume an uncommitted shell generation after its last completed job.
 # Use a separate master so this cold build cannot take warm cache hits.
 reference bulk -NN -j migration -z resume -O subpkg -B interrupted misc/subpkg-dep
