@@ -212,6 +212,15 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 		}
 		return createTree(ctx, c, f, base, name, jail)
 	}
+	// An absent registry entry does not imply that a builder has stopped.
+	// Guard every delete, including the orphan cleanup path below.
+	if jail && action == 'd' {
+		release, e := guardJailDeletion(ctx, c.Data, name)
+		if e != nil {
+			return 1, e
+		}
+		defer release()
+	}
 	if err != nil || !st.IsDir() {
 		if os.IsNotExist(err) {
 			if !jail {
@@ -271,7 +280,7 @@ func manage(ctx context.Context, o config.Options, kind string, args []string, u
 	// Local builds hold its shared lock. A jail in a different registry
 	// can legitimately have a tree with the same name (often "default").
 	unregisterTree := !jail && method == "null" && action == 'd'
-	if runtime.GOOS == "freebsd" && !unregisterTree {
+	if runtime.GOOS == "freebsd" && !unregisterTree && !(jail && action == 'd') {
 		data, err := exec.CommandContext(ctx, "/usr/sbin/jls", "-d", "name").Output()
 		if err != nil {
 			return 1, err

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -206,4 +208,65 @@ func stopBuild(ctx context.Context, data, master string) (bool, error) {
 		case <-tick.C:
 		}
 	}
+}
+
+// Keep existing coordinator and build locks until the registry and data have
+// been removed. The caller serializes changes to the jail registry.
+func guardJailDeletion(ctx context.Context, data, jail string) (func(), error) {
+	var held []*os.File
+	release := func() {
+		for _, f := range held {
+			f.Close()
+		}
+	}
+	busy := fmt.Errorf("jail is running: %s", jail)
+	for _, dir := range []string{".go-running", "logs/bulk"} {
+		root := filepath.Join(data, dir)
+		entries, err := os.ReadDir(root)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			release()
+			return nil, err
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() || !strings.HasPrefix(entry.Name(), jail+"-") {
+				continue
+			}
+			path := filepath.Join(root, entry.Name())
+			if dir == "logs/bulk" {
+				path = filepath.Join(path, ".build.lock")
+			}
+			f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err == nil {
+				held = append(held, f)
+				err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+			}
+			if err != nil {
+				release()
+				if errors.Is(err, syscall.EWOULDBLOCK) {
+					return nil, busy
+				}
+				return nil, err
+			}
+		}
+	}
+	if runtime.GOOS == "freebsd" {
+		out, err := exec.CommandContext(ctx, "/usr/sbin/jls", "-d", "name").Output()
+		if err != nil {
+			release()
+			return nil, err
+		}
+		for _, name := range strings.Fields(string(out)) {
+			if strings.HasPrefix(name, jail+"-") {
+				release()
+				return nil, busy
+			}
+		}
+	}
+	return release, nil
 }

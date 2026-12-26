@@ -94,3 +94,26 @@ func TestRollbackRefusesReplacement(t *testing.T) {
 		t.Fatal("replacement removed", err)
 	}
 }
+
+func TestMissingJailDeleteRespectsLocks(t *testing.T) {
+	for _, path := range []string{".go-running/orphan-default", "logs/bulk/orphan-default/.build.lock"} {
+		t.Run(path, func(t *testing.T) {
+			root := t.TempDir()
+			fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
+			fixture(t, root, "data/packages/orphan-default/All/p.pkg", "keep")
+			fixture(t, root, "data/logs/bulk/orphan-default/.build.lock", "")
+			if err := os.MkdirAll(root+"/data/.go-running/orphan-default", 0755); err != nil {
+				t.Fatal(err)
+			}
+			lock, err := lockDir(root + "/data/" + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Close()
+			code, _ := manage(t.Context(), config.Options{Etc: root}, "jail", []string{"-dy", "-j", "orphan", "-C", "all"}, false)
+			if code != 1 || field(root, "data/packages/orphan-default/All/p.pkg") != "keep" {
+				t.Fatal("deleted busy jail", code)
+			}
+		})
+	}
+}
