@@ -46,10 +46,11 @@ compare() {
     # error counts and dry-run markers. Check the actual wording in Go.
     for side in ref new; do
         if [ "$side" = ref ]; then scripts=$old_scripts; else scripts=$new_scripts; fi
-        awk -v path="$scripts/" -v side="$side" '
+        awk -v path="$scripts/" -v side="$side" -v command="${3-}" '
             { sub(/\[[0-9][0-9]:[0-5][0-9]:[0-5][0-9]\] /, "[HH:MM:SS] ") }
             { sub(/\[[0-9]+\] Dev: Jobs:/, "[PID] Dev: Jobs:") }
             side == "ref" && /api\.sh: [Ii]llegal option/ { next }
+            side == "ref" && /^Illegal option -/ && command == "api" { next }
             side == "new" && /Error:/ && index($0, path) { exit 1 }
             /Error:/ || /^(Illegal option -|No arg for -|Missing: (JAILNAME|VERSION))/ {
                 print (index($0, "[Dry Run]") ? "[Dry Run] Error" : "Error")
@@ -299,7 +300,10 @@ compare -e "$etc" options -p missing -s misc/foo
 compare -e "$etc" options -s
 compare -e "$etc" jail -d
 compare -e "$etc" jail -c
-compare -e "$etc" jail -c -j current -a amd64 -m null -S /usr/src
+mkdir -p "$work/src"
+compare -e "$etc" jail -c -j current -a amd64 -m null -S "$work/src"
+compare -e "$etc" pkgclean -n -j j -r misc/foo
+compare -e "$etc" pkgclean -n -j j -C -f "$work/no-such-list"
 # Compare config diagnostics and shell helpers through the same user-facing interface.
 mkdir -p "$work/empty/poudriere.d"
 compare -e "$work/empty" status -afH

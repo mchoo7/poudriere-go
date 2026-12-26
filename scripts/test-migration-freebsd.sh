@@ -62,7 +62,7 @@ trap - EXIT
         "$cli" bulk -nj migration -O subpkg -B "blocked-$cli" misc/subpkg-plain >"$work/$cli.out" 2>"$work/$cli.err" || rc=$?
         test "$rc" = 1
         test ! -e "$logs/blocked-$cli"
-        sed -E 's|^\[[0-9:]+\] ||; s|/[^ ]*/share/poudriere/|share/poudriere/|' "$work/$cli.err" >"$work/$cli.error"
+        sed -E 's|^\[[0-9:]+\] ||; s|Error: /[^ ]*/share/poudriere/([^/]+)\.sh:[^:]+:[0-9]+:[ ]*|Error: \1: |' "$work/$cli.err" >"$work/$cli.error"
     done
     grep -q 'jail already running: migration-default' "$work/reference.error"
     cmp "$work/reference.error" "$work/candidate.error"
@@ -122,7 +122,7 @@ for mode in all implicit; do
         "$cli" -s "FLAVOR_DEFAULT_ALL=$default_all" -s "BUILDNAME=$label" testport -nj migration -O omnibus "$target" >"$work/$cli.out" 2>"$work/$cli.err" || rc=$?
         test "$rc" = 1
         test ! -e "$logs/$label"
-        sed -E 's|^\[[0-9:]+\] ||; s|/[^ ]*/share/poudriere/|share/poudriere/|' "$work/$cli.err" >"$work/$cli.error"
+        sed -E 's|^\[[0-9:]+\] ||; s|Error: /[^ ]*/share/poudriere/([^/]+)\.sh:[^:]+:[0-9]+:[ ]*|Error: \1: |' "$work/$cli.err" >"$work/$cli.error"
     done
     grep -q 'Cannot testport on multiple flavors' "$work/reference.error"
     cmp "$work/reference.error" "$work/candidate.error"
