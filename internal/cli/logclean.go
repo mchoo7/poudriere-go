@@ -20,6 +20,8 @@ import (
 	"poudriere/internal/storage"
 )
 
+var errLogcleanBusy = errors.New("another logclean is busy")
+
 func cleanLogs(ctx context.Context, c config.Settings, f flags, rest []string) error {
 	var days, keep int
 	var err error
@@ -62,8 +64,11 @@ func cleanLogs(ctx context.Context, c config.Settings, f flags, rest []string) e
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Since(start) >= time.Duration(wait)*time.Second {
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
 			return err
+		}
+		if time.Since(start) >= time.Duration(wait)*time.Second {
+			return errLogcleanBusy
 		}
 		select {
 		case <-ctx.Done():

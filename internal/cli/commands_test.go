@@ -326,3 +326,17 @@ func TestCleanLogsSkipsInterruptedBuilds(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestLogcleanTimeout(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "poudriere.conf", "NO_ZFS=yes\nBASEFS="+root)
+	fixture(t, root, "data/logs/bulk/.keep", "")
+	lock, err := lockDir(root + "/data/logs/bulk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if code, err := clean(t.Context(), config.Options{Etc: root}, "logclean", []string{"-an", "-w0"}); code != 124 {
+		t.Fatal(code, err)
+	}
+}

@@ -101,7 +101,11 @@ func clean(ctx context.Context, o config.Options, kind string, args []string) (i
 		if count != 1 {
 			return usageError(kind, nil)
 		}
-		return result(cleanLogs(ctx, c, f, rest))
+		err := cleanLogs(ctx, c, f, rest)
+		if errors.Is(err, errLogcleanBusy) {
+			return 124, err
+		}
+		return result(err)
 	}
 	b := buildOptions{Options: o}
 	if f.has('f') && len(rest) > 0 || f.has('A') && f.has('a') {
