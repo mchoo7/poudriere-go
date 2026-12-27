@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -209,5 +210,31 @@ func TestMasterMount(t *testing.T) {
 	c.ForceMountHash = true
 	if got := c.MasterMount("foo:bar"); got != "/data/.m/a765a8/ref" {
 		t.Fatal(got)
+	}
+}
+
+func TestUnsetAndEmptyShellDefaults(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		settings, format string
+		invalid          bool
+	}{
+		{"", "txz", false},
+		{"WRKDIR_ARCHIVE_FORMAT=", "", true},
+		{"WRKDIR_ARCHIVE_FORMAT=tgz", "tgz", false},
+	} {
+		if err := os.WriteFile(dir+"/poudriere.conf", []byte("export COMMIT_PACKAGES_ON_FAILURE=\nBUILDNAME_FORMAT=\n"+tc.settings+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := (Options{Etc: dir}).Load()
+		if tc.invalid {
+			if _, ok := err.(InvalidWorkFormat); !ok {
+				t.Fatalf("empty archive format: %v", err)
+			}
+			continue
+		}
+		if err != nil || !c.CommitOnFailure || c.WorkFormat != tc.format || c.BuildNameFormat != "%Y-%m-%d_%Hh%Mm%Ss" || !slices.Contains(c.HookEnvironment, "COMMIT_PACKAGES_ON_FAILURE=") {
+			t.Fatalf("defaults or exported environment changed (%q, %v)", tc.settings, err)
+		}
 	}
 }
