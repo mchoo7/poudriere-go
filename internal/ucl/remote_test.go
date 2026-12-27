@@ -65,3 +65,27 @@ func TestRemoteConfigInclude(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteIncludeScope(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "user=remote\n")
+	}))
+	defer server.Close()
+	file := filepath.Join(t.TempDir(), "poudriered.conf")
+	for _, tc := range []struct{ source, want string }{
+		{".include(url=true) %q\nnext=1", "{\"user\":\"remote\",\"next\":1}"},
+		{"command { .include(url=true) %q\nlocal=1 }\nnext=2", "{\"command\":{\"user\":\"remote\",\"local\":1},\"next\":2}"},
+		{"user=local\n.include(url=true,duplicate=rewrite) %q\nnext=2", "{\"user\":\"remote\",\"next\":2}"},
+		{"user=local\n.include(url=true,duplicate=error) %q\nnext=2", ""},
+		{"user=local\n.include(url=true,priority=5) %q\nuser=last", "{\"user\":\"remote\"}"},
+		{"user=local\n.include(url=true) %q\nuser=last", "{\"user\":\"local\",\"user\":\"remote\",\"user\":\"last\"}"},
+	} {
+		if err := os.WriteFile(file, []byte(fmt.Sprintf(tc.source, server.URL)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := DaemonConfig(file)
+		if (err != nil) != (tc.want == "") || string(got) != tc.want {
+			t.Errorf("%s: got %s (%v)", tc.source, got, err)
+		}
+	}
+}

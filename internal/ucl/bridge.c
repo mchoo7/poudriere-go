@@ -23,6 +23,39 @@ struct file_macro {
 	struct remote_budget *budget;
 };
 
+/* Both remote configuration and queue/manifest data reject directives
+ * before argument parsing. UCL_PARSER_DISABLE_MACRO would ignore them. */
+static bool
+parse_data(struct ucl_parser *p, const unsigned char *data, size_t len, bool insert)
+{
+	struct ucl_macro *macros = p->macroes;
+	p->macroes = NULL;
+	bool ok = insert ? ucl_parser_insert_chunk(p, data, len) :
+	    ucl_parser_add_chunk(p, data, len);
+	p->macroes = macros;
+	return ok;
+}
+
+static bool
+insert_remote(struct ucl_parser *p, const unsigned char *data, size_t len,
+    unsigned priority, enum ucl_duplicate_strategy strategy)
+{
+	/* insert_chunk inherits the enclosing priority and duplicate policy.
+	 * Scope our overrides to this one document. Let libucl manage the
+	 * parser state, chunk lifetime and include nesting count. */
+	struct ucl_chunk *parent = p->chunks;
+	unsigned saved_priority = parent->priority;
+	enum ucl_duplicate_strategy saved_strategy = parent->strategy;
+	parent->priority = priority;
+	parent->strategy = strategy;
+	bool ok = parse_data(p, data, len, true);
+	if (p->chunks == parent) {
+		parent->priority = saved_priority;
+		parent->strategy = saved_strategy;
+	}
+	return ok;
+}
+
 /* Leave tokenization, variable expansion and duplicate handling to the
  * same libucl parser. Remote content cannot open a file or fetch another
  * document. Signed includes must never silently fall back to unsigned. */
@@ -61,20 +94,7 @@ remote_include(struct file_macro *m, const unsigned char *name, size_t len,
 	if (buf == NULL)
 		return optional;
 	m->budget->remaining -= size;
-	int state = p->state;
-	struct ucl_macro *macros = p->macroes;
-	struct ucl_chunk *previous = p->chunks;
-	p->macroes = NULL;
-	p->state = UCL_STATE_INIT;
-	bool ok = ucl_parser_add_chunk_full(p, (unsigned char *)buf, size,
-	    priority, strategy, UCL_PARSE_UCL);
-	if (ok && p->chunks != NULL && p->chunks != previous) {
-		struct ucl_chunk *chunk = p->chunks;
-		p->chunks = chunk->next;
-		UCL_FREE(sizeof(*chunk), chunk);
-	}
-	p->state = state;
-	p->macroes = macros;
+	bool ok = insert_remote(p, (unsigned char *)buf, size, priority, strategy);
 	free(buf);
 	return ok;
 }
@@ -333,7 +353,6 @@ pd_parse(char *input, size_t len, enum pd_mode mode, const char *path, const cha
 		fail(&out, "cannot allocate UCL parser");
 		return out.result;
 	}
-	struct ucl_macro *macros = parser->macroes;
 	struct file_macro handlers[4];
 	struct remote_budget budget = {PD_DOCUMENT_LIMIT, 0, 10000000000LL};
 	if (local) {
@@ -346,7 +365,7 @@ pd_parse(char *input, size_t len, enum pd_mode mode, const char *path, const cha
 		const char *names[] = {"include", "try_include", "includes", "load"};
 		for (size_t i = 0; i < sizeof(names)/sizeof(names[0]); i++) {
 			struct ucl_macro *macro;
-			HASH_FIND_STR(macros, names[i], macro);
+			HASH_FIND_STR(parser->macroes, names[i], macro);
 			if (macro == NULL) {
 				fail(&out, "missing libucl file handler");
 				goto done;
@@ -355,15 +374,10 @@ pd_parse(char *input, size_t len, enum pd_mode mode, const char *path, const cha
 			macro->h.handler = file_macro;
 			macro->ud = &handlers[i];
 		}
-	} else {
-		/* An empty registry rejects directives before argument parsing.
-		 * UCL_PARSER_DISABLE_MACRO alone silently skips them. */
-		parser->macroes = NULL;
 	}
 
-	bool ok = ucl_parser_add_chunk_full(parser, (unsigned char *)input, len, 0,
-	    UCL_DUPLICATE_APPEND, UCL_PARSE_UCL);
-	parser->macroes = macros;
+	bool ok = local ? ucl_parser_add_chunk(parser, (unsigned char *)input, len) :
+	    parse_data(parser, (unsigned char *)input, len, false);
 	if (!ok) {
 		const char *message = ucl_parser_get_error(parser);
 		fail(&out, message ? message : "invalid configuration");
