@@ -287,10 +287,10 @@ func TestJobMetadataBeforePublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := engine.Run{Root: filepath.Join(data, "logs", "bulk"), Jail: "j", Tree: "t", Name: "build", Workers: 1, FullPlan: full, Archives: r.Archives, OutputSizes: r.OutputSizes}
+	c := engine.Run{Root: filepath.Join(data, "logs", "bulk"), Jail: "j", Tree: "t", Name: "build", Workers: 1, FullPlan: full, Repository: engine.Repository{Verify: r.Archives}}
 	r.Describe(full, g, &c)
 	var id int64
-	c.Finalize = func(ctx context.Context, built map[string]bool) error {
+	c.Repository.Publish = func(ctx context.Context, built map[string]bool) error {
 		var abi, dep, opt, lib string
 		err := db.QueryRow(`SELECT o.package_id,p.abi,d.dependency,v.value,l.name FROM job_outputs o
  JOIN packages p ON p.id=o.package_id JOIN package_dependencies d ON d.package_id=p.id
@@ -355,8 +355,8 @@ func TestRebuildReasonWithReusedDependency(t *testing.T) {
 	}
 	var run engine.Run
 	r.Describe(full, pending, &run)
-	reason := run.RebuildReason[app.Package]
-	if !run.Reused[lib.Package] || !strings.Contains(reason, "lib-1") || !strings.Contains(reason, "lib-2") {
+	reason := run.Repository.RebuildReason[app.Package]
+	if !run.Repository.Reused[lib.Package] || !strings.Contains(reason, "lib-1") || !strings.Contains(reason, "lib-2") {
 		t.Fatalf("expected replaced runtime dependency in rebuild reason, got %q", reason)
 	}
 }
@@ -408,7 +408,7 @@ func TestStagedReuseSurvivesResume(t *testing.T) {
 		if err != nil || len(pending.Packages()) != 0 {
 			t.Fatal(pending, err)
 		}
-		run := engine.Run{Root: t.TempDir(), Jail: "j", Tree: "t", Name: "preview", Workers: 1, FullPlan: full, Dry: true}
+		run := engine.Run{Root: t.TempDir(), Jail: "j", Tree: "t", Name: "preview", Workers: 1, FullPlan: full, RunOptions: engine.RunOptions{Dry: true}}
 		r.Describe(full, pending, &run)
 		if _, err = pending.Execute(t.Context(), run, func(context.Context, int, engine.Task, io.Writer) error {
 			t.Fatal("worker started during a dry run")
@@ -506,9 +506,9 @@ func TestRejectChangedOutputBeforeFlatInstall(t *testing.T) {
 	if err = os.WriteFile(r.root+path, []byte("live"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	c := engine.Run{Root: filepath.Join(data, "logs", "bulk"), Jail: "j", Tree: "t", Name: "new", Workers: 1, FullPlan: g, Archives: r.Archives, OutputSizes: r.OutputSizes}
+	c := engine.Run{Root: filepath.Join(data, "logs", "bulk"), Jail: "j", Tree: "t", Name: "new", Workers: 1, FullPlan: g, Repository: engine.Repository{Verify: r.Archives}}
 	r.Describe(g, g, &c)
-	c.Finalize = func(ctx context.Context, built map[string]bool) error {
+	c.Repository.Publish = func(ctx context.Context, built map[string]bool) error {
 		if err := os.WriteFile(r.dir+path, []byte("changed"), 0644); err != nil {
 			return err
 		}
@@ -539,7 +539,7 @@ func TestReuseNativeStageAcrossNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := engine.Run{Root: logs, Jail: "j", Tree: "t", Name: "first", Workers: 1, FullPlan: g, NoCommit: true, Archives: r.Archives}
+	run := engine.Run{Root: logs, Jail: "j", Tree: "t", Name: "first", Workers: 1, FullPlan: g, RunOptions: engine.RunOptions{NoCommit: true}, Repository: engine.Repository{Verify: r.Archives}}
 	r.Describe(g, pending, &run)
 	_, err = pending.Execute(t.Context(), run, func(context.Context, int, engine.Task, io.Writer) error {
 		if err := os.MkdirAll(r.dir+"/All", 0755); err != nil {

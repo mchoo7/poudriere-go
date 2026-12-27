@@ -421,13 +421,13 @@ func (r *Repository) markPublished(token string) error {
 
 // Archives validates every output, including subpackages. testport keeps
 // its target private. A failed QA check may still have usable packages.
-func (r *Repository) Archives(t engine.Task) (map[string]string, error) {
+func (r *Repository) Archives(t engine.Task) (map[string]engine.Artifact, error) {
 	if r.Testport && t.Test {
 		return nil, nil
 	}
-	sums := map[string]string{}
+	sums := map[string]engine.Artifact{}
 	for _, pkg := range t.Archives() {
-		sum, err := digest(r.dir, pkg, io.Discard)
+		sum, err := readArchive(r.dir, pkg, ".pkg", io.Discard)
 		if err != nil {
 			return nil, err
 		}
@@ -515,30 +515,13 @@ func (p *Pool) RecoverPublication(name, token string) (bool, error) {
 	return true, r.markPublished(key.Token)
 }
 
-func (r *Repository) OutputSizes(t engine.Task) (map[string]int64, error) {
-	sizes := map[string]int64{}
-	root, err := os.OpenRoot(r.dir)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	for _, pkg := range t.Archives() {
-		st, e := root.Stat("All/" + pkg + ".pkg")
-		if e != nil {
-			return nil, e
-		}
-		sizes[pkg] = st.Size()
-	}
-	return sizes, nil
-}
-
 // Record why each member of the full plan was retained or queued. A cached
 // intermediate port can remove an entire build-only dependency branch.
 func (r *Repository) Describe(full, pending *engine.Graph, run *engine.Run) {
-	run.StagedToken, run.ABI = r.stagedToken, r.abi
-	run.PackageInfo = r.packageInfo
-	run.Reused = map[string]bool{}
-	run.RebuildReason = map[string]string{}
+	run.Repository.StagedToken, run.Repository.ABI = r.stagedToken, r.abi
+	run.Repository.PackageInfo = r.packageInfo
+	run.Repository.Reused = map[string]bool{}
+	run.Repository.RebuildReason = map[string]string{}
 	queued := map[string]bool{}
 	for _, pkg := range pending.Packages() {
 		queued[pkg] = true
@@ -550,17 +533,17 @@ func (r *Repository) Describe(full, pending *engine.Graph, run *engine.Run) {
 	}
 	for _, t := range tasks {
 		if !queued[t.Package] {
-			_, run.Reused[t.Package] = r.current[t.Package]
+			_, run.Repository.Reused[t.Package] = r.current[t.Package]
 			continue
 		}
 		prev, found := r.previous[t.Package]
 		switch {
 		case t.Ignore != "":
-			run.RebuildReason[t.Package] = t.Ignore
+			run.Repository.RebuildReason[t.Package] = t.Ignore
 		case !found:
-			run.RebuildReason[t.Package] = "no prior package"
+			run.Repository.RebuildReason[t.Package] = "no prior package"
 		case prev.Digest == "" || prev.Task.Inputs != t.Inputs:
-			run.RebuildReason[t.Package] = "package inputs changed"
+			run.Repository.RebuildReason[t.Package] = "package inputs changed"
 		default:
 			var deps []string
 			// A new runtime dependency may already be in the repository.
@@ -577,9 +560,9 @@ func (r *Repository) Describe(full, pending *engine.Graph, run *engine.Run) {
 			}
 			if len(deps) > 0 {
 				slices.Sort(deps)
-				run.RebuildReason[t.Package] = "dependency changed: " + strings.Join(slices.Compact(deps), ", ")
+				run.Repository.RebuildReason[t.Package] = "dependency changed: " + strings.Join(slices.Compact(deps), ", ")
 			} else {
-				run.RebuildReason[t.Package] = "package selected for rebuild"
+				run.Repository.RebuildReason[t.Package] = "package selected for rebuild"
 			}
 		}
 	}

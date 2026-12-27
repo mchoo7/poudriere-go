@@ -66,7 +66,9 @@ func TestImportGoJournal(t *testing.T) {
 func TestArchiveValidationBeforeResume(t *testing.T) {
 	c := runConfig(t)
 	want := "sum"
-	c.Archives = func(job Task) (map[string]string, error) { return map[string]string{job.Package: want}, nil }
+	c.Repository.Verify = func(job Task) (map[string]Artifact, error) {
+		return map[string]Artifact{job.Package: {Digest: want}}, nil
+	}
 	g, err := Plan([]Task{task("a")})
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +97,7 @@ func TestRejectedArchiveRemainsQueued(t *testing.T) {
 	const master = "15amd64-default"
 	c.Workers, c.TrackRemaining = 1, true
 	bad := errors.New("archive verification failed")
-	c.Archives = func(Task) (map[string]string, error) { return nil, bad }
+	c.Repository.Verify = func(Task) (map[string]Artifact, error) { return nil, bad }
 	g, err := Plan([]Task{task("a"), task("b", "a")})
 	if err != nil {
 		t.Fatal(err)
@@ -117,9 +119,11 @@ func TestRejectedArchiveRemainsQueued(t *testing.T) {
 	if err != nil || b.Count("remaining") != 2 || b.Done() != 0 || len(b.Ports["remaining"]) != 2 || b.Ports["remaining"][0].Status != "ready-to-run" {
 		t.Fatal(b, err)
 	}
-	c.Archives = func(job Task) (map[string]string, error) { return map[string]string{job.Package: "verified"}, nil }
+	c.Repository.Verify = func(job Task) (map[string]Artifact, error) {
+		return map[string]Artifact{job.Package: {Digest: "verified"}}, nil
+	}
 	var discarded string
-	c.DiscardOutput = func(job Task, _ []string) error { discarded = job.Package; return nil }
+	c.Repository.DiscardOutput = func(job Task, _ []string) error { discarded = job.Package; return nil }
 	if _, err = g.Execute(t.Context(), c, work); err != nil || discarded != "a" {
 		t.Fatal(discarded, err)
 	}
@@ -153,7 +157,7 @@ func TestRecoverPublicationAndLogclean(t *testing.T) {
 		t.Fatal(err)
 	}
 	called := false
-	c.RecoverPublication = func(name, token string) (bool, error) { called = true; return name == c.Name && len(token) == 32, nil }
+	c.Repository.Recover = func(name, token string) (bool, error) { called = true; return name == c.Name && len(token) == 32, nil }
 	if err = c.Recover(master); err != nil || !called {
 		t.Fatal(called, err)
 	}
@@ -387,7 +391,7 @@ func TestKillWorkerAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	discarded := false
-	c.DiscardOutput = func(task Task, names []string) error {
+	c.Repository.DiscardOutput = func(task Task, names []string) error {
 		discarded = task.Package == "a" && len(names) == 1 && names[0] == "a"
 		return nil
 	}

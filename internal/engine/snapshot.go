@@ -98,7 +98,7 @@ func (j *journal) sample(parallel int) error {
 // Transient sampling errors are retried, final publication errors are returned.
 func (j *journal) updates(path string, parallel int) func() {
 	c := j.run
-	c.Report = nil // Static HTML is generated at start and finish.
+	c.Reporter.Write = nil // Static HTML is generated at start and finish.
 	interval := c.JSONInterval
 	if interval <= 0 {
 		interval = 10 * time.Second

@@ -223,7 +223,7 @@ func TestSQLConsoleAndFileFallback(t *testing.T) {
 
 func TestTrackedPreviewAndResume(t *testing.T) {
 	root := t.TempDir()
-	c := engine.Run{Root: root, Jail: "j", Tree: "t", Name: "preview", Dry: true, TrackRemaining: true, Workers: 2}
+	c := engine.Run{Root: root, Jail: "j", Tree: "t", Name: "preview", RunOptions: engine.RunOptions{Dry: true, TrackRemaining: true}, Workers: 2}
 	g, err := engine.Plan([]engine.Task{{Package: "ignored", Origin: "cat/ignored", Ignore: "reason"}, {Package: "blocked", Origin: "cat/blocked", Deps: []string{"ignored"}}, {Package: "ready", Origin: "cat/ready"}, {Package: "waiting", Origin: "cat/waiting", Deps: []string{"ready"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -323,7 +323,7 @@ func TestPortTrends(t *testing.T) {
 func TestReportsUseDurableResults(t *testing.T) {
 	root := t.TempDir()
 	const master = "j-t"
-	c := engine.Run{Root: root, Jail: "j", Tree: "t", Name: "one", ABI: "FreeBSD:15:amd64", Workers: 1, TrackRemaining: true, ClassifyFailure: true}
+	c := engine.Run{Root: root, Jail: "j", Tree: "t", Name: "one", Repository: engine.Repository{ABI: "FreeBSD:15:amd64"}, Workers: 1, RunOptions: engine.RunOptions{TrackRemaining: true, ClassifyFailure: true}}
 	g, err := engine.Plan([]engine.Task{
 		{Package: "a-1", Origin: "cat/a", Options: []string{"DOCS=on", "DEBUG=off"}, Distfiles: []string{"a.src", "b.src"}, Subpackages: map[string]string{"docs": "a-docs-1"}},
 		{Package: "bad-2", Origin: "cat/bad"}, {Package: "skipped-1", Origin: "cat/skip", Deps: []string{"bad-2"}},
@@ -332,10 +332,9 @@ func TestReportsUseDurableResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Archives = func(t engine.Task) (map[string]string, error) {
-		return map[string]string{"a-1": "abc", "a-docs-1": "def"}, nil
+	c.Repository.Verify = func(t engine.Task) (map[string]engine.Artifact, error) {
+		return map[string]engine.Artifact{"a-1": {Digest: "abc", Size: 44}, "a-docs-1": {Digest: "def", Size: 77}}, nil
 	}
-	c.OutputSizes = func(t engine.Task) (map[string]int64, error) { return map[string]int64{"a-1": 44, "a-docs-1": 77}, nil }
 	if _, err = g.Execute(t.Context(), c, func(ctx context.Context, id int, task engine.Task, log io.Writer) error {
 		if task.Package == "bad-2" {
 			fmt.Fprintln(log, "Checksum mismatch")
@@ -417,7 +416,7 @@ func TestReportsUseDurableResults(t *testing.T) {
 		t.Fatal(ports, total, ok)
 	}
 	a := ports[0]
-	if len(a.Archives) != 2 || a.Archives[1].Digest != "def" || a.Archives[1].Size == nil || *a.Archives[1].Size != 77 || a.Archives[1].ABI != c.ABI || a.Archives[1].Version != "1" || len(a.Options) != 2 || len(a.Distfiles) != 2 {
+	if len(a.Archives) != 2 || a.Archives[1].Digest != "def" || a.Archives[1].Size == nil || *a.Archives[1].Size != 77 || a.Archives[1].ABI != c.Repository.ABI || a.Archives[1].Version != "1" || len(a.Options) != 2 || len(a.Distfiles) != 2 {
 		t.Fatalf("incomplete plan %+v", a)
 	}
 	if err := store.RemoveBuild(master, c.Name, func(path string) error { return os.RemoveAll(filepath.Join(root, master, path)) }); err != nil {

@@ -408,10 +408,16 @@ func native(ctx context.Context, o config.Options, cmd string, args, names []str
 			return 1, e
 		}
 	}
-	run := engine.Run{Exclusive: cfg.Exclusive, Boost: cfg.Boost, TimestampLogs: cfg.TimestampLogs, Root: filepath.Join(cfg.Data, "logs", "bulk"), Jail: b.Jail, Tree: b.Tree, Set: b.Set, Name: b.name, Workers: n}
-	run.JSONInterval, run.DisableJSON, run.Started = cfg.JSONInterval, cfg.JSONInterval == 0, b.started
+	run := engine.Run{
+		Root: filepath.Join(cfg.Data, "logs", "bulk"), Jail: b.Jail, Tree: b.Tree, Set: b.Set, Name: b.name,
+		Workers: n, Started: b.started,
+		RunOptions: engine.RunOptions{
+			Exclusive: cfg.Exclusive, Boost: cfg.Boost, TimestampLogs: cfg.TimestampLogs,
+			JSONInterval: cfg.JSONInterval, DisableJSON: cfg.JSONInterval == 0,
+		},
+	}
 	if auto {
-		run.RecoverPublication = pool.RecoverPublication
+		run.Repository.Recover = pool.RecoverPublication
 		if err = run.Recover(b.Master()); err != nil {
 			return 1, err
 		}
@@ -447,152 +453,46 @@ func native(ctx context.Context, o config.Options, cmd string, args, names []str
 	return code, err
 }
 
-func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg config.Settings, cmd string, auto bool, run engine.Run) (code int, resultErr error) {
-	n := run.Workers
-	if cmd == "repo" {
-		if !auto {
-			return result(pool.Repo(ctx))
-		}
-		tx, e := pool.Repository(ctx, fmt.Sprintf("repo-%d", time.Now().UnixNano()), true)
-		if e != nil {
+func (b buildOptions) reindex(ctx context.Context, pool *freebsd.Pool, cfg config.Settings, auto bool) (code int, resultErr error) {
+	if !auto {
+		return result(pool.Repo(ctx))
+	}
+	tx, e := pool.Repository(ctx, fmt.Sprintf("repo-%d", time.Now().UnixNano()), true)
+	if e != nil {
+		return 1, e
+	}
+	defer func() { resultErr = errors.Join(resultErr, tx.Close()) }()
+	ok, e := tx.Reindex()
+	if e != nil {
+		return 1, e
+	}
+	if !ok {
+		return 1, fmt.Errorf("no published repository for %s", b.Master())
+	}
+	pool.UseRepository(tx)
+	hook := b.hooks(ctx, cfg, tx.Path())
+	if e = pool.BuildRepo(ctx, hook); e != nil {
+		return 1, e
+	}
+	if b.noRepo < 2 {
+		g, _ := engine.Plan(nil)
+		if e = tx.Publish(ctx, g, nil); e != nil {
 			return 1, e
 		}
-		defer func() { resultErr = errors.Join(resultErr, tx.Close()) }()
-		ok, e := tx.Reindex()
-		if e != nil {
-			return 1, e
-		}
-		if !ok {
-			return 1, fmt.Errorf("no published repository for %s", b.Master())
-		}
-		pool.UseRepository(tx)
-		hook := b.hooks(ctx, cfg, tx.Path())
-		if e = pool.BuildRepo(ctx, hook); e != nil {
-			return 1, e
-		}
-		if b.noRepo < 2 {
-			g, _ := engine.Plan(nil)
-			if e = tx.Publish(ctx, g, nil); e != nil {
-				return 1, e
-			}
-			return result(hook("pkgrepo", 0, "publish", tx.PublishedPath()))
-		}
-		return 0, nil
+		return result(hook("pkgrepo", 0, "publish", tx.PublishedPath()))
 	}
-	if !auto && (b.noRepo > 1 || b.clean || b.cleanListed) {
-		return 64, errors.New("repository controls require automatic builders")
-	}
-	start := b.hooks(ctx, cfg, cfg.PackageDir(b.Master()))
-	if run.DisableJSON {
-		b.msg("HTML UI updates are disabled by HTML_JSON_UPDATE_INTERVAL being 0")
-	}
-	b.msg("Gathering ports metadata")
-	pool.Hook = start
-	b.OnMove = func(from, to string) {
-		b.ui.notice("["+build.Duration(int(time.Since(b.started).Seconds()))+"]", b.ui.Warn, "Warning", fmt.Sprintf("MOVED: %s renamed to %s", from, to), b.dry)
-	}
-	run.RunnerEnterDelay, run.RunnerExitDelay, run.QueueReadDelay = cfg.RunnerEnterDelay, cfg.RunnerExitDelay, cfg.QueueReadDelay
-	run.Dry = b.dry
-	run.NoCommit = b.noRepo >= 2
-	run.Testport = cmd == "testport"
-	run.Overlays = b.overlays
-	run.Report = func(w io.Writer) error { return web.BuildReport(w, run.Root, b.Master(), b.name, cfg.Hosted, cfg.URL) }
-	b.Selection.SkipRecursive = b.noRecursive || cfg.SkipRecursive
-	b.Selection.Clean, b.Selection.CleanListed = b.clean, b.cleanListed
-	inputs, err := pool.BuildInputs(b.Selection)
-	if err != nil {
-		return 1, err
-	}
-	run.Inputs = inputs
-	finishPlanning, err := run.BeginPlanning()
-	if err != nil {
-		return 1, err
-	}
-	defer func() {
-		if err := finishPlanning(ctx, resultErr); err != nil {
-			resultErr = errors.Join(resultErr, err)
-			if code == 0 {
-				code = 1
-			}
-		}
-	}()
-	plan, err := pool.Plan(ctx, b.Selection)
-	if err != nil {
-		reason := "Fatal errors encountered gathering ports metadata"
-		if strings.Contains(err.Error(), "dependency") {
-			reason = "Fatal errors encountered calculating dependencies"
-		}
-		return 1, errors.Join(err, run.PlanningFailed(ctx, reason))
-	}
-	run.Original, err = run.Legacy(plan)
-	if err != nil {
-		return 1, err
-	}
-	b.msg("Sanity checking the repository")
-	repo, err := pool.Repository(ctx, b.name, b.dry)
-	if err != nil {
-		return 1, err
-	}
-	g := plan
-	run.FullPlan = plan
-	run.BoostValue = cfg.BoostValue
+	return 0, nil
+}
+
+// Publication changes the package path observed by the final hooks.
+// Keep both closures over the same path as the staged generation moves.
+func (b buildOptions) publication(ctx context.Context, pool *freebsd.Pool, cfg config.Settings, cmd string, repo *freebsd.Repository, run *engine.Run) {
 	packages := "/packages"
 	if repo != nil {
-		defer repo.Close()
-		repo.DeleteUnqueued = cfg.DeleteUnqueued == "always" || cfg.DeleteUnqueued == "yes" && (b.All || b.fromList && !b.Test && !b.cleanListed)
-		repo.SkipRecursive = b.Selection.SkipRecursive
-		repo.CheckDeps = cfg.CheckDeps
-		repo.Message = b.msg
-		repo.Original = run.Original
-		repo.Force = cfg.Force
-		repo.Testport = cmd == "testport"
-		pool.Testport = repo.Testport
-		pool.UsePlan(plan)
-		force := map[string]bool{}
-		if b.cleanListed {
-			for _, v := range b.Origins {
-				origin, _, _ := strings.Cut(v, "~")
-				force[origin] = true
-			}
-		}
-		err = hookStage(start, "delete_old_pkgs", func() (e error) {
-			g, e = repo.Prepare(plan, force, b.clean || b.cleanListed && b.All, b.dry)
-			return
-		})
-		if err != nil {
-			return 1, err
-		}
-		repo.Describe(plan, g, &run)
 		packages = repo.Path()
-		pool.UseRepository(repo)
 	}
-	pool.LogDir = filepath.Join(run.Root, b.Master(), b.name)
-	pool.Version = packageName + "-" + version
-	run.GitHash, run.GitDirty = pool.GitInfo(ctx)
-	pool.GitHash, pool.GitDirty = run.GitHash, run.GitDirty
-	run.LogsForIgnored = cfg.LogsForIgnored
-	run.TrackRemaining = cfg.TrackRemaining
-	run.ClassifyFailure = cfg.ClassifyFailure
-	if cmd == "testport" && cfg.Portlint && !b.dry {
-		if _, err := exec.LookPath("portlint"); err != nil {
-			return 2, errors.New("First install portlint if you want USE_PORTLINT to work as expected")
-		}
-	}
-	ignoredTarget, lostBuilder := false, false
-	run.Progress = func(id int, t engine.Task, o engine.Outcome) {
-		if t.Test && o.Result == "ignored" {
-			ignoredTarget = true
-		}
-		if o.LostCompletion() {
-			lostBuilder = true
-		}
-		b.progress(id, t, o)
-	}
+	plan := run.FullPlan
 	pool.Hook = b.hooks(ctx, cfg, packages)
-	if auto && !b.dry {
-		run.StartBuilders = pool.StartBuilders
-		run.CloseBuilders = pool.PrepareBuilders(g.Len() > 1)
-	}
 	run.Hook = func(name string, id int, args ...string) error {
 		if name == "bulk" && (cmd != "bulk" || args[0] != "done") {
 			return nil
@@ -604,12 +504,11 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 	}
 
 	if repo != nil && !b.dry {
-		run.Archives = repo.Archives
-		run.DiscardOutput = repo.DiscardOutput
-		run.OutputSizes = repo.OutputSizes
+		run.Repository.Verify = repo.Archives
+		run.Repository.DiscardOutput = repo.DiscardOutput
 	}
 	run.SkipCommitOnFailure = !cfg.CommitOnFailure
-	run.Finalize = func(ctx context.Context, built map[string]bool) error {
+	run.Repository.Publish = func(ctx context.Context, built map[string]bool) error {
 		empty := false
 		if repo != nil {
 			items, e := os.ReadDir(filepath.Join(packages, "All"))
@@ -651,6 +550,135 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 		}
 		return nil
 	}
+}
+
+func (b buildOptions) prepareRepository(repo *freebsd.Repository, pool *freebsd.Pool, cfg config.Settings, run *engine.Run) (*engine.Graph, error) {
+	plan := run.FullPlan
+	repo.DeleteUnqueued = cfg.DeleteUnqueued == "always" || cfg.DeleteUnqueued == "yes" && (b.All || b.fromList && !b.Test && !b.cleanListed)
+	repo.SkipRecursive = b.Selection.SkipRecursive
+	repo.CheckDeps = cfg.CheckDeps
+	repo.Message = b.msg
+	repo.Original = run.Original
+	repo.Force = cfg.Force
+	repo.Testport = run.Testport
+	pool.Testport = repo.Testport
+	pool.UsePlan(plan)
+	force := map[string]bool{}
+	if b.cleanListed {
+		for _, v := range b.Origins {
+			origin, _, _ := strings.Cut(v, "~")
+			force[origin] = true
+		}
+	}
+	var pending *engine.Graph
+	err := hookStage(pool.Hook, "delete_old_pkgs", func() (err error) {
+		pending, err = repo.Prepare(plan, force, b.clean || b.cleanListed && b.All, b.dry)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	repo.Describe(plan, pending, run)
+	pool.UseRepository(repo)
+	return pending, nil
+}
+
+func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg config.Settings, cmd string, auto bool, run engine.Run) (code int, resultErr error) {
+	n := run.Workers
+	if cmd == "repo" {
+		return b.reindex(ctx, pool, cfg, auto)
+	}
+	if !auto && (b.noRepo > 1 || b.clean || b.cleanListed) {
+		return 64, errors.New("repository controls require automatic builders")
+	}
+	start := b.hooks(ctx, cfg, cfg.PackageDir(b.Master()))
+	if run.DisableJSON {
+		b.msg("HTML UI updates are disabled by HTML_JSON_UPDATE_INTERVAL being 0")
+	}
+	b.msg("Gathering ports metadata")
+	pool.Hook = start
+	b.OnMove = func(from, to string) {
+		b.ui.notice("["+build.Duration(int(time.Since(b.started).Seconds()))+"]", b.ui.Warn, "Warning", fmt.Sprintf("MOVED: %s renamed to %s", from, to), b.dry)
+	}
+	run.RunnerEnterDelay, run.RunnerExitDelay, run.QueueReadDelay = cfg.RunnerEnterDelay, cfg.RunnerExitDelay, cfg.QueueReadDelay
+	run.Dry = b.dry
+	run.NoCommit = b.noRepo >= 2
+	run.Testport = cmd == "testport"
+	run.Overlays = b.overlays
+	run.Reporter.Write = func(w io.Writer) error { return web.BuildReport(w, run.Root, b.Master(), b.name, cfg.Hosted, cfg.URL) }
+	b.Selection.SkipRecursive = b.noRecursive || cfg.SkipRecursive
+	b.Selection.Clean, b.Selection.CleanListed = b.clean, b.cleanListed
+	inputs, err := pool.BuildInputs(b.Selection)
+	if err != nil {
+		return 1, err
+	}
+	run.Inputs = inputs
+	finishPlanning, err := run.BeginPlanning()
+	if err != nil {
+		return 1, err
+	}
+	defer func() {
+		if err := finishPlanning(ctx, resultErr); err != nil {
+			resultErr = errors.Join(resultErr, err)
+			if code == 0 {
+				code = 1
+			}
+		}
+	}()
+	plan, err := pool.Plan(ctx, b.Selection)
+	if err != nil {
+		reason := "Fatal errors encountered gathering ports metadata"
+		if strings.Contains(err.Error(), "dependency") {
+			reason = "Fatal errors encountered calculating dependencies"
+		}
+		return 1, errors.Join(err, run.PlanningFailed(ctx, reason))
+	}
+	run.Original, err = run.Legacy(plan)
+	if err != nil {
+		return 1, err
+	}
+	b.msg("Sanity checking the repository")
+	repo, err := pool.Repository(ctx, b.name, b.dry)
+	if err != nil {
+		return 1, err
+	}
+	g := plan
+	run.FullPlan = plan
+	run.BoostValue = cfg.BoostValue
+	if repo != nil {
+		defer repo.Close()
+		g, err = b.prepareRepository(repo, pool, cfg, &run)
+		if err != nil {
+			return 1, err
+		}
+	}
+	pool.LogDir = filepath.Join(run.Root, b.Master(), b.name)
+	pool.Version = packageName + "-" + version
+	run.GitHash, run.GitDirty = pool.GitInfo(ctx)
+	pool.GitHash, pool.GitDirty = run.GitHash, run.GitDirty
+	run.LogsForIgnored = cfg.LogsForIgnored
+	run.TrackRemaining = cfg.TrackRemaining
+	run.ClassifyFailure = cfg.ClassifyFailure
+	if cmd == "testport" && cfg.Portlint && !b.dry {
+		if _, err := exec.LookPath("portlint"); err != nil {
+			return 2, errors.New("First install portlint if you want USE_PORTLINT to work as expected")
+		}
+	}
+	ignoredTarget, lostBuilder := false, false
+	run.Reporter.Progress = func(id int, t engine.Task, o engine.Outcome) {
+		if t.Test && o.Result == "ignored" {
+			ignoredTarget = true
+		}
+		if o.LostCompletion() {
+			lostBuilder = true
+		}
+		b.progress(id, t, o)
+	}
+	if auto && !b.dry {
+		run.Builders.Start = pool.StartBuilders
+		run.Builders.Close = pool.PrepareBuilders(g.Len() > 1)
+	}
+	b.publication(ctx, pool, cfg, cmd, repo, &run)
 	if !b.dry {
 		size := g.Len()
 		if run.Original != nil {

@@ -102,8 +102,8 @@ func TestBuildAndResume(t *testing.T) {
 func TestInterrupted(t *testing.T) {
 	cfg := runConfig(t)
 	closed := 0
-	cfg.CloseBuilders = func() error { closed++; return nil }
-	cfg.Finalize = func(context.Context, map[string]bool) error {
+	cfg.Builders.Close = func() error { closed++; return nil }
+	cfg.Repository.Publish = func(context.Context, map[string]bool) error {
 		if closed != 3 {
 			t.Fatalf("finalized after %d worker teardowns", closed)
 		}
@@ -277,7 +277,7 @@ func TestLostCompletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Finalize = func(_ context.Context, packages map[string]bool) error {
+	cfg.Repository.Publish = func(_ context.Context, packages map[string]bool) error {
 		if !packages["lib"] || packages["consumer"] {
 			t.Errorf("published packages: %v", packages)
 		}
@@ -330,7 +330,7 @@ func TestNonfatalQAResume(t *testing.T) {
 	}
 	first := true
 	finalized := 0
-	cfg.Finalize = func(_ context.Context, available map[string]bool) error {
+	cfg.Repository.Publish = func(_ context.Context, available map[string]bool) error {
 		finalized++
 		if !available["lib"] || !available["app"] {
 			return fmt.Errorf("missing available outputs: %v", available)
@@ -488,7 +488,7 @@ func TestTestportDependencyFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	published := false
-	c.Finalize = func(context.Context, map[string]bool) error { published = true; return nil }
+	c.Repository.Publish = func(context.Context, map[string]bool) error { published = true; return nil }
 	var tested atomic.Bool
 	count, err := g.Execute(t.Context(), c, func(_ context.Context, _ int, job Task, _ io.Writer) error {
 		if job.Package == "b" {
@@ -524,8 +524,8 @@ func TestTestportPublishesBeforeTesting(t *testing.T) {
 		t.Fatal(err)
 	}
 	var order []string
-	c.CloseBuilders = func() error { order = append(order, "drain"); return nil }
-	c.Finalize = func(_ context.Context, built map[string]bool) error {
+	c.Builders.Close = func() error { order = append(order, "drain"); return nil }
+	c.Repository.Publish = func(_ context.Context, built map[string]bool) error {
 		if !built["dep"] || built["target"] {
 			t.Fatal(built)
 		}

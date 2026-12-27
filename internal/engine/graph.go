@@ -244,8 +244,8 @@ func (g *Graph) schedule(ctx context.Context, n int, run Worker, j *journal, dep
 		return err
 	}
 	n = min(n, len(g.tasks)-len(j.done))
-	if j.run.StartBuilders != nil {
-		if err := j.run.StartBuilders(ctx, n); err != nil {
+	if j.run.Builders.Start != nil {
+		if err := j.run.Builders.Start(ctx, n); err != nil {
 			return err
 		}
 	}

@@ -103,7 +103,7 @@ func (j *journal) begin(master string, fresh bool, overlays string, jobs []stora
 	p := storage.Plan{Name: c.Name, Jail: c.Jail, Tree: c.Tree, Set: c.Set, Workers: c.Workers, Dry: c.Dry, Tracking: c.TrackRemaining,
 		Started: c.Started.Unix(), Hash: fmt.Sprintf("%x", sha256.Sum256(encoded)), GitHash: c.GitHash, Dirty: c.GitDirty, Overlays: overlays, Jobs: jobs, Fresh: fresh}
 	p.Inputs = c.Inputs
-	p.ABI, p.StagedToken = c.ABI, c.StagedToken
+	p.ABI, p.StagedToken = c.Repository.ABI, c.Repository.StagedToken
 	if c.planning != nil {
 		p.PlanningRun = c.planning.id
 	}
@@ -195,18 +195,18 @@ func (j *journal) begin(master string, fresh bool, overlays string, jobs []stora
 			return nil, e
 		}
 		for key, want := range sums {
-			if c.Archives == nil {
+			if c.Repository.Verify == nil {
 				return nil, errors.New("cannot resume without the staged repository")
 			}
 			task, ok := j.graph.tasks[key]
 			if !ok {
 				return nil, errors.New("unknown package in saved plan")
 			}
-			got, e := c.Archives(task)
+			got, e := c.Repository.Verify(task)
 			if e != nil {
 				return nil, e
 			}
-			if !maps.Equal(got, want) {
+			if !maps.EqualFunc(got, want, func(a Artifact, digest string) bool { return a.Digest == digest }) {
 				return nil, fmt.Errorf("staged package changed for %s, use another -B name", key)
 			}
 		}
@@ -219,7 +219,7 @@ func (j *journal) begin(master string, fresh bool, overlays string, jobs []stora
 	if c.planning != nil {
 		c.planning.attached = true
 	}
-	if p.Existing && !p.Dry && c.DiscardOutput != nil {
+	if p.Existing && !p.Dry && c.Repository.DiscardOutput != nil {
 		interrupted, e := run.InterruptedOutputs()
 		if e != nil {
 			return nil, e
@@ -229,7 +229,7 @@ func (j *journal) begin(master string, fresh bool, overlays string, jobs []stora
 			if !ok {
 				return nil, fmt.Errorf("unknown interrupted job %q", pkg)
 			}
-			if e = c.DiscardOutput(task, names); e != nil {
+			if e = c.Repository.DiscardOutput(task, names); e != nil {
 				return nil, e
 			}
 		}
@@ -307,11 +307,11 @@ func (j *journal) resolution() []storage.Job {
 		action, reason := "scheduled", t.RequiredBy
 		if _, queued := j.graph.tasks[key]; !queued {
 			action = "trimmed"
-			if j.run.Reused[key] {
+			if j.run.Repository.Reused[key] {
 				action = "reused"
 			}
-		} else if j.run.RebuildReason[key] != "" {
-			reason = j.run.RebuildReason[key]
+		} else if j.run.Repository.RebuildReason[key] != "" {
+			reason = j.run.Repository.RebuildReason[key]
 		}
 		jobs = append(jobs, storage.Job{Options: t.Options, Distfiles: t.Distfiles, Outputs: t.Archives(), Producer: key, Origin: base, Flavor: flavor, Subpackage: t.Subpackage, Package: pkg, Inputs: t.Inputs, Action: action, Reason: reason, BuildDeps: t.Deps, Runtime: t.Runtime})
 	}
@@ -335,17 +335,18 @@ func (t Task) PackageRecord() (storage.Package, error) {
 
 func (j *journal) collect(o Outcome) (storage.Result, error) {
 	item := record(o)
-	if j.run.Archives == nil || !(o.available() || o.LostCompletion()) {
+	if j.run.Repository.Verify == nil || !(o.available() || o.LostCompletion()) {
 		return item, nil
 	}
 	task := j.graph.tasks[o.Package]
-	var err error
-	item.Digests, err = j.run.Archives(task)
-	if err == nil && j.run.OutputSizes != nil && len(item.Digests) > 0 {
-		item.Sizes, err = j.run.OutputSizes(task)
-	}
-	if err != nil || len(item.Digests) == 0 {
+	artifacts, err := j.run.Repository.Verify(task)
+	if err != nil || len(artifacts) == 0 {
 		return item, err
+	}
+	item.Digests = make(map[string]string, len(artifacts))
+	item.Sizes = make(map[string]int64, len(artifacts))
+	for name, a := range artifacts {
+		item.Digests[name], item.Sizes[name] = a.Digest, a.Size
 	}
 	// Incremental scheduling trims satisfied edges. Record the original
 	// dependencies for the next build, including already-reused inputs.
@@ -356,12 +357,12 @@ func (j *journal) collect(o Outcome) (storage.Result, error) {
 	if err != nil {
 		return item, err
 	}
-	info.ABI = j.run.ABI
+	info.ABI = j.run.Repository.ABI
 	item.Packages = make(map[string]storage.Package, len(item.Digests))
 	for name, digest := range item.Digests {
 		p := info
-		if j.run.PackageInfo != nil {
-			j.run.PackageInfo(name, digest, &p)
+		if j.run.Repository.PackageInfo != nil {
+			j.run.Repository.PackageInfo(name, digest, &p)
 		}
 		item.Packages[name] = p
 	}

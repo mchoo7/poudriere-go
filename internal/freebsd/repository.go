@@ -325,46 +325,52 @@ func digest(dir, pkg string, dst io.Writer) (string, error) {
 }
 
 func archiveDigest(dir, pkg, ext string, dst io.Writer) (string, error) {
+	a, err := readArchive(dir, pkg, ext, dst)
+	return a.Digest, err
+}
+
+func readArchive(dir, pkg, ext string, dst io.Writer) (engine.Artifact, error) {
 	r, err := os.OpenRoot(dir)
 	if err != nil {
-		return "", err
+		return engine.Artifact{}, err
 	}
 	defer r.Close()
 	path := "All/" + pkg + ext
 	if st, e := r.Lstat(path); e == nil && st.Mode()&os.ModeSymlink != 0 {
 		target, e := r.Readlink(path)
 		if e != nil || !hashedAlias(pkg, target) {
-			return "", errors.New("invalid hashed package alias")
+			return engine.Artifact{}, errors.New("invalid hashed package alias")
 		}
 		if st, e := r.Lstat("All/Hashed"); e != nil || !st.IsDir() {
-			return "", errors.New("invalid hash directory")
+			return engine.Artifact{}, errors.New("invalid hash directory")
 		}
 		path = "All/" + target
 		if st, e := r.Lstat(path); e != nil || !st.Mode().IsRegular() {
-			return "", errors.New("invalid hashed archive")
+			return engine.Artifact{}, errors.New("invalid hashed archive")
 		}
 	}
 	f, err := r.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return "", err
+		return engine.Artifact{}, err
 	}
 	defer f.Close()
 	fi, e := f.Stat()
 	if e != nil || !fi.Mode().IsRegular() {
-		return "", errors.New("invalid package file")
+		return engine.Artifact{}, errors.New("invalid package file")
 	}
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(h, dst), f); err != nil {
-		return "", err
+	size, err := io.Copy(io.MultiWriter(h, dst), f)
+	if err != nil {
+		return engine.Artifact{}, err
 	}
 	// testport and incremental builds preserve the timestamps of the
 	// archives that were carried over without rebuilding.
 	if file, ok := dst.(*os.File); ok {
 		if err := os.Chtimes(file.Name(), fi.ModTime(), fi.ModTime()); err != nil {
-			return "", err
+			return engine.Artifact{}, err
 		}
 	}
-	return fmt.Sprintf("%x", h.Sum(nil)), nil
+	return engine.Artifact{Digest: fmt.Sprintf("%x", h.Sum(nil)), Size: size}, nil
 }
 
 func (r *Repository) copyPackage(prior string, prev record) (bool, error) {

@@ -13,7 +13,7 @@ import (
 
 func TestReadyPriorities(t *testing.T) {
 	var q readyQueue
-	r := Run{Exclusive: []string{"llvm*", "gcc*"}, Boost: []string{"gcc*"}}
+	r := Run{RunOptions: RunOptions{Exclusive: []string{"llvm*", "gcc*"}, Boost: []string{"gcc*"}}}
 	for _, pkg := range []string{"llvm17-1", "other-1", "gcc12-1"} {
 		q.push(pkg, r)
 	}

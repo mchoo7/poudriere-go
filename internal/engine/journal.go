@@ -20,46 +20,60 @@ import (
 )
 
 type Run struct {
-	ABI, StagedToken   string
-	planning           *planning
-	Inputs             storage.Inputs
-	Reused             map[string]bool
-	RebuildReason      map[string]string
-	PackageInfo        func(name, digest string, info *storage.Package)
-	OutputSizes        func(Task) (map[string]int64, error)
-	RecoverPublication func(name, token string) (bool, error)
-	DiscardOutput      func(Task, []string) error
-	Archives           func(Task) (map[string]string, error)
+	RunOptions
+	Root                  string
+	Jail, Tree, Set, Name string
+	Workers               int
+	Started               time.Time
+	FullPlan              *Graph
+	Original              *LegacyBuild
+	planning              *planning
+	Inputs                storage.Inputs
+	Overlays              []string
+	GitHash, GitDirty     string
+	Repository            Repository
+	Builders              Builders
+	Reporter              Reporter
+	Hook                  Hook
+}
+
+type RunOptions struct {
+	Exclusive, Boost                           []string
+	BoostValue                                 int
+	JSONInterval                               time.Duration
+	DisableJSON, LogsForIgnored, TimestampLogs bool
+	TrackRemaining, ClassifyFailure            bool
+	Dry, Testport, SkipCommitOnFailure         bool
+	NoCommit                                   bool // -NN leaves packages staged and latest-done unchanged
 	// Optional fault injection used by the queue race regressions.
 	RunnerEnterDelay, RunnerExitDelay, QueueReadDelay time.Duration
-	LogsForIgnored                                    bool
-	Started                                           time.Time
-	JSONInterval                                      time.Duration
-	DisableJSON                                       bool
-	FullPlan                                          *Graph
-	Original                                          *LegacyBuild
-	BoostValue                                        int
-	GitHash, GitDirty                                 string
-	TrackRemaining, ClassifyFailure                   bool
-	Progress                                          func(id int, t Task, outcome Outcome)
-	Dry                                               bool
-	Overlays                                          []string
-	Report                                            func(io.Writer) error
-	Exclusive, Boost                                  []string
-	TimestampLogs                                     bool
-	Root                                              string
-	Jail, Tree, Set, Name                             string
-	Workers                                           int
-	StartBuilders                                     func(context.Context, int) error
-	// CloseBuilders runs after every dispatched job has returned, including
-	// cancellation and infrastructure failures, before repository publication.
-	CloseBuilders func() error
-	// Finalize runs after the workers drain, before marking a run complete.
-	Finalize            func(context.Context, map[string]bool) error
-	Testport            bool
-	SkipCommitOnFailure bool
-	NoCommit            bool // -NN leaves packages staged and latest-done unchanged
-	Hook                Hook
+}
+
+type Artifact struct {
+	Digest string
+	Size   int64
+}
+
+type Repository struct {
+	ABI, StagedToken string
+	Reused           map[string]bool
+	RebuildReason    map[string]string
+	Verify           func(Task) (map[string]Artifact, error)
+	PackageInfo      func(name, digest string, info *storage.Package)
+	DiscardOutput    func(Task, []string) error
+	Recover          func(name, token string) (bool, error)
+	Publish          func(context.Context, map[string]bool) error
+}
+
+type Builders struct {
+	Start func(context.Context, int) error
+	// Always drain workers before publication, even on cancellation.
+	Close func() error
+}
+
+type Reporter struct {
+	Progress func(id int, t Task, outcome Outcome)
+	Write    func(io.Writer) error
 }
 
 // Hook receives the original hook name, builder number (zero for a bulk
@@ -146,8 +160,8 @@ func (j *journal) start(id int, t Task, now int64) error {
 	if err := j.remaining(); err != nil {
 		return err
 	}
-	if j.run.Progress != nil {
-		j.run.Progress(id, t, Outcome{})
+	if j.run.Reporter.Progress != nil {
+		j.run.Reporter.Progress(id, t, Outcome{})
 	}
 	return j.put(fmt.Sprintf("status.%02d", id), fmt.Sprintf("starting:%s:%s:%d:%d", origin, pkg, now, now))
 }
@@ -251,8 +265,8 @@ func (j *journal) commit(o Outcome, id int) error {
 	if err := j.put("stats_"+o.Result, strconv.Itoa(j.counts[o.Result])); err != nil {
 		return err
 	}
-	if j.run.Progress != nil {
-		j.run.Progress(id, j.graph.tasks[o.Package], o)
+	if j.run.Reporter.Progress != nil {
+		j.run.Reporter.Progress(id, j.graph.tasks[o.Package], o)
 	}
 	_, pkg := j.graph.tasks[o.Package].Display()
 	origin, _, _ := strings.Cut(j.graph.tasks[o.Package].Origin, "@")
@@ -641,8 +655,8 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 		return
 	}
 	err = g.schedule(ctx, c.Workers, run, &j, c.Testport)
-	if c.CloseBuilders != nil {
-		err = errors.Join(err, c.CloseBuilders())
+	if c.Builders.Close != nil {
+		err = errors.Join(err, c.Builders.Close())
 	}
 	if err != nil {
 		return
@@ -671,7 +685,7 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 		}
 		return
 	}
-	if c.Finalize != nil && !(c.SkipCommitOnFailure && j.counts["failed"] > 0) {
+	if c.Repository.Publish != nil && !(c.SkipCommitOnFailure && j.counts["failed"] > 0) {
 		// A dependency receipt is not evidence that the target finished.
 		// Recovery must leave the target interrupted if the process dies here.
 		state := "publishing"
@@ -688,7 +702,7 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 		for pkg, o := range j.done {
 			built[pkg] = o.available() || o.LostCompletion()
 		}
-		if err = c.Finalize(ctx, built); err != nil {
+		if err = c.Repository.Publish(ctx, built); err != nil {
 			return
 		}
 	}
@@ -701,7 +715,7 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 		}
 		// All builders are drained. The target gets a private jail with
 		// the committed dependencies and does not publish its own archive.
-		j.run.StartBuilders = nil
+		j.run.Builders.Start = nil
 		err = g.schedule(ctx, 1, run, &j, false)
 		count = j.counts["failed"] + j.counts["skipped"]
 	}
@@ -716,7 +730,7 @@ func (c Run) reports(path string, db *storage.DB) error {
 			return err
 		}
 	}
-	if c.Report != nil {
+	if c.Reporter.Write != nil {
 		if err := c.publishReport(filepath.Join(path, c.Name)); err != nil {
 			return err
 		}
@@ -854,8 +868,8 @@ func (c Run) recoverBuild(parent *os.Root, master, name string, active bool) err
 			}
 		}
 		published := false
-		if state == "publishing" && c.RecoverPublication != nil {
-			published, e = c.RecoverPublication(name, key)
+		if state == "publishing" && c.Repository.Recover != nil {
+			published, e = c.Repository.Recover(name, key)
 			if e != nil {
 				return e
 			}
@@ -937,7 +951,7 @@ func (c Run) publishReport(dir string) error {
 		return err
 	}
 	defer r.Remove(next)
-	if err = errors.Join(c.Report(file), file.Close()); err != nil {
+	if err = errors.Join(c.Reporter.Write(file), file.Close()); err != nil {
 		return err
 	}
 	if err = r.Rename(next, "build.html"); err != nil {
