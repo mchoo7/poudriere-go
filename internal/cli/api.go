@@ -22,5 +22,5 @@ var registryHelpers string
 
 // Keep configuration, helper functions and the caller's program in the
 // same shell. Only fixed scripts are concatenated here.
-var apiShell = config.ShellInit + apiLoad + config.ShellDefaults + apiDefaults +
+var apiShell = config.ShellInit + apiLoad + config.ShellDefaults + config.BuildDefaults + apiDefaults +
 	config.ShellColors + apiContext + registryHelpers + apiRun

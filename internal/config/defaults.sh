@@ -60,8 +60,8 @@ case "${IMMUTABLE_BASE-}" in
     no|schg|nullfs|'') ;;
     *) _pd_error 1 "invalid IMMUTABLE_BASE value: $IMMUTABLE_BASE" ;;
 esac
-if [ "$0" != poudriere ]; then
-    case "${WRKDIR_ARCHIVE_FORMAT-txz}" in
+if [ "$0" != poudriere ] && [ "${WRKDIR_ARCHIVE_FORMAT+set}" ]; then
+    case "$WRKDIR_ARCHIVE_FORMAT" in
         tar|tgz|tbz|txz|tzst) ;;
         *) _pd_error 1 "invalid format for WRKDIR_ARCHIVE_FORMAT: $WRKDIR_ARCHIVE_FORMAT" ;;
     esac

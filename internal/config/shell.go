@@ -47,8 +47,14 @@ var ShellColors string
 //go:embed load.sh
 var sourceFiles string
 
+//go:embed hooks.sh
+var captureExports string
+
+//go:embed build_defaults.sh
+var BuildDefaults string
+
 //go:embed export.sh
 var exportSettings string
 
 // Configuration captures stdout. The api command uses descriptor 1.
-var readSettings = ShellInit + sourceFiles + ShellDefaults + "_pd_stdout=3\n" + ShellColors + exportSettings
+var readSettings = ShellInit + sourceFiles + ShellDefaults + "_pd_stdout=3\n" + ShellColors + captureExports + BuildDefaults + exportSettings
