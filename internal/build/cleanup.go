@@ -250,13 +250,7 @@ func repairRemovedLinks(parent *os.Root, removed map[string]bool) error {
 			}
 			Sort(list)
 		}
-		target := ""
-		for _, b := range list {
-			if aliasName == "latest" || b.Completed() && CommitEnabled(parent, b.Name) {
-				target = b.Name
-				break
-			}
-		}
+		target := AliasTarget(parent, aliasName, list)
 		if target == "" {
 			if err := parent.Remove(aliasName); err != nil {
 				return err
@@ -273,4 +267,15 @@ func repairRemovedLinks(parent *os.Root, removed map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// AliasTarget selects from newest-first history. Only latest can point
+// to interrupted, dry-run or deliberately uncommitted builds.
+func AliasTarget(parent *os.Root, aliasName string, history []Summary) string {
+	for _, b := range history {
+		if aliasName == "latest" || b.Completed() && CommitEnabled(parent, b.Name) {
+			return b.Name
+		}
+	}
+	return ""
 }

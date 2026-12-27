@@ -194,14 +194,10 @@ func purgeLogs(s *build.Store, root, master string, names []string) error {
 		if e = r.Remove(alias); e != nil {
 			return e
 		}
-		for _, b := range history {
-			if alias == "latest-done" && (!b.Completed() || !build.CommitEnabled(r, b.Name)) {
-				continue
-			}
-			if e = r.Symlink(b.Name, alias); e != nil {
+		if target := build.AliasTarget(r, alias, history); target != "" {
+			if e = r.Symlink(target, alias); e != nil {
 				return e
 			}
-			break
 		}
 	}
 	return nil

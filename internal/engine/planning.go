@@ -39,7 +39,7 @@ func (c *Run) BeginPlanning() (func(context.Context, error) error, error) {
 	if c.Set != "" {
 		master += "-" + c.Set
 	}
-	if !build.Valid(master) || !build.Valid(c.Name) || c.Name == "latest" || c.Name == "latest-done" || c.Root == "" || c.planning != nil {
+	if !build.Valid(master) || !build.ValidBuildName(c.Name) || c.Root == "" || c.planning != nil {
 		return nil, errors.New("invalid build identity")
 	}
 	path := filepath.Join(c.Root, master)

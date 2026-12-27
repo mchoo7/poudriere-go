@@ -526,7 +526,7 @@ func (b *Build) loadPorts(tx *sql.Tx, root *os.Root, id int64, tracking bool) er
 		detail = strings.ReplaceAll(strings.ReplaceAll(detail, "\n", " "), "\r", " ")
 		switch kind {
 		case "failed":
-			if strings.HasPrefix(detail, "build_port_done ") {
+			if (storage.Result{Kind: kind, Detail: detail}).LostCompletion() {
 				built := p
 				built.Elapsed = strconv.Itoa(elapsed)
 				b.Ports["built"] = append(b.Ports["built"], built)

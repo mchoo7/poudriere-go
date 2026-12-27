@@ -177,7 +177,7 @@ func parseBuild(o config.Options, cmd string, args []string) (buildOptions, erro
 		}
 		return b, errors.New("missing -j")
 	}
-	if !build.Valid(b.Jail) || !build.Valid(b.Tree) || b.Set != "" && !build.Valid(b.Set) || !build.Valid(b.name) || b.name == "latest" || b.name == "latest-done" {
+	if !build.Valid(b.Jail) || !build.Valid(b.Tree) || b.Set != "" && !build.Valid(b.Set) || !build.ValidBuildName(b.name) {
 		return b, errors.New("specify -j and valid jail, tree, set and build names")
 	}
 	if jobError != nil {
@@ -308,7 +308,7 @@ func native(ctx context.Context, o config.Options, cmd string, args, names []str
 		if err != nil {
 			return 1, err
 		}
-		if !build.Valid(b.name) || b.name == "latest" || b.name == "latest-done" {
+		if !build.ValidBuildName(b.name) {
 			return 1, errors.New("invalid BUILDNAME_FORMAT")
 		}
 	}
@@ -583,7 +583,7 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 		if t.Test && o.Result == "ignored" {
 			ignoredTarget = true
 		}
-		if o.Result == "failed" && strings.HasPrefix(o.Detail, "build_port_done ") {
+		if o.LostCompletion() {
 			lostBuilder = true
 		}
 		b.progress(id, t, o)

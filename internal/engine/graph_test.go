@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -292,6 +293,23 @@ func TestLostCompletion(t *testing.T) {
 			t.Fatalf("failed and skipped=%d, runs=%d, err=%v", n, runs.Load(), err)
 		}
 		dir := cfg.Root + "/15amd64-default/test/"
+		for category, want := range map[string]string{
+			"built":   "devel/lib lib ",
+			"failed":  "devel/lib lib build_port_done  ",
+			"skipped": "devel/consumer consumer lib",
+		} {
+			data, err := os.ReadFile(dir + ".poudriere.ports." + category)
+			if category != "skipped" {
+				_, elapsed, _ := strings.Cut(string(data), want)
+				if _, e := strconv.Atoi(strings.TrimSpace(elapsed)); e != nil {
+					t.Fatal(e)
+				}
+				want += strings.TrimSpace(elapsed)
+			}
+			if err != nil || string(data) != want+"\n" {
+				t.Fatalf("%s: got %q, %v", category, data, err)
+			}
+		}
 		for _, category := range []string{"errors", "built"} {
 			link, err := os.Readlink(dir + "logs/" + category + "/lib.log")
 			if err != nil || link != "../lib.log" {

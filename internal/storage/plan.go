@@ -150,7 +150,7 @@ func (d *DB) ProjectedResults(name, token string) (map[string]string, error) {
 		detail = strings.NewReplacer("\n", " ", "\r", " ").Replace(detail)
 		switch k {
 		case "built", "failed":
-			if k == "failed" && strings.HasPrefix(detail, "build_port_done ") {
+			if (Result{Kind: k, Detail: detail}).LostCompletion() {
 				fmt.Fprintln(out["built"], origin, pkg, elapsed)
 			}
 			detail = strings.TrimSpace(fmt.Sprintf("%s %d", detail, elapsed))

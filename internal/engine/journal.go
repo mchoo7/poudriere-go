@@ -243,7 +243,7 @@ func (j *journal) commit(o Outcome, id int) error {
 	if err := j.remaining(); err != nil {
 		return err
 	}
-	if o.lostCompletion() {
+	if o.LostCompletion() {
 		if err := j.put("stats_built", strconv.Itoa(j.counts["built"])); err != nil {
 			return err
 		}
@@ -277,7 +277,7 @@ func (j *journal) project(o Outcome) error {
 	// A builder can die after publishing its archive and built log but
 	// before acknowledging completion. Preserve both legacy records on
 	// replay while keeping the failure authoritative for the scheduler.
-	if o.lostCompletion() {
+	if o.LostCompletion() {
 		if err := j.project(Outcome{Package: o.Package, Result: "built", Elapsed: o.Elapsed}); err != nil {
 			return err
 		}
@@ -506,7 +506,7 @@ func (c Run) PlanningFailed(ctx context.Context, reason string) error {
 }
 
 func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure string) (count int, err error) {
-	if (run == nil && planningFailure == "") || c.Workers < 1 || c.Root == "" || !build.Valid(c.Jail) || !build.Valid(c.Tree) || c.Set != "" && !build.Valid(c.Set) || !build.Valid(c.Name) || c.Name == "latest" || c.Name == "latest-done" {
+	if (run == nil && planningFailure == "") || c.Workers < 1 || c.Root == "" || !build.Valid(c.Jail) || !build.Valid(c.Tree) || c.Set != "" && !build.Valid(c.Set) || !build.ValidBuildName(c.Name) {
 		return 0, errors.New("invalid build settings")
 	}
 	if c.Started.IsZero() {
@@ -699,7 +699,7 @@ func (g *Graph) execute(ctx context.Context, c Run, run Worker, planningFailure 
 		}
 		built := make(map[string]bool, len(j.done))
 		for pkg, o := range j.done {
-			built[pkg] = o.available() || o.lostCompletion()
+			built[pkg] = o.available() || o.LostCompletion()
 		}
 		if err = c.Finalize(ctx, built); err != nil {
 			return
@@ -821,7 +821,7 @@ func (c Run) Recover(master string) error {
 }
 
 func (c Run) recoverBuild(parent *os.Root, master, name string, active bool) error {
-	if !build.Valid(name) || name == "latest" || name == "latest-done" {
+	if !build.ValidBuildName(name) {
 		return nil
 	}
 	st, err := parent.Lstat(name)

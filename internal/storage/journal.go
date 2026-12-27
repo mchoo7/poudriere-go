@@ -41,8 +41,14 @@ type Result struct {
 	Sizes                  map[string]int64
 	Producer, Kind, Detail string
 	Elapsed                int
-	Ready, Available, Lost bool
+	Ready, Available       bool
 	Digests                map[string]string
+}
+
+// LostCompletion means the archive was collected before the worker died.
+// Preserve the original phase spelling when reading older journals.
+func (o Result) LostCompletion() bool {
+	return o.Kind == "failed" && strings.HasPrefix(o.Detail, "build_port_done ")
 }
 
 type Run struct {
@@ -457,7 +463,7 @@ func (r *Run) complete(tx *sql.Tx, o Result) error {
 	if n, _ := res.RowsAffected(); n != 1 {
 		return fmt.Errorf("invalid result %s", o.Kind)
 	}
-	if o.Lost {
+	if o.LostCompletion() {
 		if _, err = tx.Exec("UPDATE build_stats SET n=n+1 WHERE build_id=? AND kind='built'", r.BuildID); err != nil {
 			return err
 		}

@@ -54,6 +54,9 @@ func Valid(name string) bool {
 		utf8.ValidString(name) && !strings.ContainsAny(name, "/\\\x00\r\n")
 }
 
+// ValidBuildName excludes aliases that are only valid as read selectors.
+func ValidBuildName(name string) bool { return Valid(name) && !alias(name) }
+
 func alias(name string) bool { return name == "latest" || name == "latest-done" }
 func dir(r *os.Root, name string) (*os.Root, error) {
 	if !Valid(name) {

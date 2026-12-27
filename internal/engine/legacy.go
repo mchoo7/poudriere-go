@@ -31,7 +31,7 @@ func (c Run) Legacy(g *Graph) (*LegacyBuild, error) {
 	if c.Set != "" {
 		master += "-" + c.Set
 	}
-	if !build.Valid(master) || !build.Valid(c.Name) || c.Name == "latest" || c.Name == "latest-done" {
+	if !build.Valid(master) || !build.ValidBuildName(c.Name) {
 		return nil, errors.New("invalid build identity")
 	}
 	parent, err := os.OpenRoot(filepath.Join(c.Root, master))

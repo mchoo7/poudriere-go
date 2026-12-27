@@ -28,7 +28,7 @@ func (j *journal) offset(pkg string) int64 {
 }
 
 func record(o Outcome) storage.Result {
-	return storage.Result{FailureReason: o.FailureReason, Producer: o.Package, Kind: o.Result, Detail: o.Detail, Elapsed: o.Elapsed, Ready: o.PackageReady, Available: o.available(), Lost: o.lostCompletion()}
+	return storage.Result{FailureReason: o.FailureReason, Producer: o.Package, Kind: o.Result, Detail: o.Detail, Elapsed: o.Elapsed, Ready: o.PackageReady, Available: o.available()}
 }
 
 // Import older Go journals once. The shell importer validates the original
@@ -335,7 +335,7 @@ func (t Task) PackageRecord() (storage.Package, error) {
 
 func (j *journal) collect(o Outcome) (storage.Result, error) {
 	item := record(o)
-	if j.run.Archives == nil || !(o.available() || o.lostCompletion()) {
+	if j.run.Archives == nil || !(o.available() || o.LostCompletion()) {
 		return item, nil
 	}
 	task := j.graph.tasks[o.Package]

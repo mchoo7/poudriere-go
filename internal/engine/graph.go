@@ -195,8 +195,8 @@ var ErrFetched = errors.New("package fetched")
 // ErrInspected means that the previous archive still links against its dependencies.
 var ErrInspected = errors.New("package inspected")
 
-func (o Outcome) lostCompletion() bool {
-	return o.Result == "failed" && strings.HasPrefix(o.Detail, "build_port_done ")
+func (o Outcome) LostCompletion() bool {
+	return record(o).LostCompletion()
 }
 
 func (o Outcome) available() bool {
