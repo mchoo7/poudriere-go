@@ -551,3 +551,35 @@ func TestNewNameSeedsFromShellBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestCorruptSubpackageCancelsWholeReuseGroup(t *testing.T) {
+	src := t.TempDir()
+	if err := os.Mkdir(filepath.Join(src, "All"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	task := engine.Task{Package: "lib", Origin: "devel/lib", Subpackages: map[string]string{"docs": "lib-docs"}}
+	repo := Repository{dir: t.TempDir(), previous: map[string]record{}, current: map[string]record{}}
+	for _, name := range task.Archives() {
+		if err := os.WriteFile(filepath.Join(src, "All", name+".pkg"), []byte(name), 0644); err != nil {
+			t.Fatal(err)
+		}
+		sum, err := digest(src, name, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := task
+		v.Package = name
+		repo.previous[name] = record{Task: v, Digest: sum}
+	}
+	if err := os.WriteFile(filepath.Join(src, "All/lib-docs.pkg"), []byte("broken"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dry := range []bool{true, false} {
+		if ok, err := repo.stageGroup(src, task, dry); err != nil || ok || len(repo.current) > 0 {
+			t.Fatal(ok, err, repo.current)
+		}
+		if _, err := os.Stat(filepath.Join(repo.dir, "All/lib.pkg")); !os.IsNotExist(err) {
+			t.Fatalf("partial group survived, stat returned %v", err)
+		}
+	}
+}

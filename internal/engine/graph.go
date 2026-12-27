@@ -439,37 +439,53 @@ func (g *Graph) Pending(current func(Task) bool) (*Graph, error) {
 	return g.Incremental(current, false)
 }
 func (g *Graph) Incremental(current func(Task) bool, skipRecursive bool) (*Graph, error) {
-	// Map each cached archive to the pending jobs needed to install it.
-	// With -S an intermediate package can stay cached while one of its
-	// runtime dependencies is rebuilt. Its consumers must wait for that
-	// dependency even though the intermediate has no job of its own.
+	reused := make(map[string]bool)
+	for _, t := range g.Tasks() {
+		if (skipRecursive || g.CanReuse(t, reused)) && current(t) {
+			reused[t.Package] = true
+		}
+	}
+	return g.AfterReuse(reused)
+}
+
+// CanReuse checks already verified producers in dependency order. Missing
+// build tools don't invalidate consumers with complete ports metadata.
+func (g *Graph) CanReuse(t Task, reused map[string]bool) bool {
+	for _, dep := range t.Deps {
+		producer := g.tasks[dep]
+		if !reused[dep] && (t.genericDep(producer) || t.RequiresRuntime(producer)) {
+			return false
+		}
+	}
+	return true
+}
+
+func (t Task) genericDep(producer Task) bool {
+	return t.Prefix == "" && producer.Origin != "ports-mgmt/pkg" && producer.Origin != "ports-mgmt/pkg-devel"
+}
+
+// AfterReuse keeps consumers waiting on pending runtime dependencies of
+// cached intermediates, including when -S allows their reuse.
+func (g *Graph) AfterReuse(reused map[string]bool) (*Graph, error) {
 	cached := map[string][]string{}
 	var tasks []Task
-	for _, t := range g.Tasks() {
-		var deps, runtime []string
-		// The installed package records run and library dependencies.
-		// A missing build tool does not invalidate its existing consumers.
-		// Generic jobs without ports metadata keep their full dependency set.
-		invalidated := false
+	for _, key := range g.order {
+		t := g.tasks[key]
+		var deps []string
 		for _, dep := range t.Deps {
 			producer := g.tasks[dep]
-			pending, hit := cached[dep]
-			if !hit {
-				pending = []string{dep}
+			if reused[key] && !t.RequiresRuntime(producer) && !(t.genericDep(producer) && t.Runtime == nil) {
+				continue
 			}
-			deps = append(deps, pending...)
-			generic := t.Prefix == "" && producer.Origin != "ports-mgmt/pkg" && producer.Origin != "ports-mgmt/pkg-devel"
-			required := t.RequiresRuntime(producer)
-			if required || generic && t.Runtime == nil {
-				runtime = append(runtime, pending...)
-			}
-			if !hit && (generic || required) {
-				invalidated = true
+			if pending, hit := cached[dep]; hit {
+				deps = append(deps, pending...)
+			} else {
+				deps = append(deps, dep)
 			}
 		}
-		if (!invalidated || skipRecursive) && current(t) {
-			slices.Sort(runtime)
-			cached[t.Package] = slices.Compact(runtime)
+		if reused[key] {
+			slices.Sort(deps)
+			cached[key] = slices.Compact(deps)
 			continue
 		}
 		t.Deps = deps
