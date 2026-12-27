@@ -281,7 +281,7 @@ else
         rc=0
         run_builder jail "$arg" -j test >"$work/active" 2>&1 || rc=$?
         test "$rc" = 1
-        grep -q 'jail test: it is running' "$work/active"
+        grep -q 'jail is running: test' "$work/active"
     done
     rc=0
     run_builder bulk -njtest -B conflict misc/app >"$work/active" 2>&1 || rc=$?
