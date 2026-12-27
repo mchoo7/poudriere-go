@@ -31,22 +31,24 @@ type builder struct {
 	used              bool
 }
 
-func (p *Pool) PrepareBuilders(reuse bool) func() error {
+func (p *Pool) PrepareBuilders(reuse bool) engine.Builders {
 	p.builders = make([]*builder, len(p.names))
 	p.reuseBuilders = reuse
-	return func() error {
-		errs := make([]error, len(p.builders))
-		var wg sync.WaitGroup
-		for i, worker := range p.builders {
-			if worker == nil {
-				continue
-			}
-			wg.Go(func() { errs[i] = worker.close() })
+	return engine.Builders{Snapshot: p.freezeReference, Start: p.startBuilders, Close: p.closeBuilders}
+}
+
+func (p *Pool) closeBuilders() error {
+	errs := make([]error, len(p.builders))
+	var wg sync.WaitGroup
+	for i, worker := range p.builders {
+		if worker == nil {
+			continue
 		}
-		wg.Wait()
-		p.builders = nil
-		return errors.Join(errs...)
+		wg.Go(func() { errs[i] = worker.close() })
 	}
+	wg.Wait()
+	p.builders = nil
+	return errors.Join(errs...)
 }
 
 func (b *builder) close() error {
@@ -62,10 +64,7 @@ func (p *Pool) openBuilder(ctx context.Context, id int, disk bool) error {
 		layout.Task = &engine.Task{}
 	}
 	layout.resident = true
-	if p.Interactive != 2 {
-		dir := filepath.Dir(layout.Settings.MasterMount(p.Selectors.Master()))
-		layout.mountLink = filepath.Join(dir, fmt.Sprintf("%02d", id))
-	}
+	layout.mountLink = p.builderMount(id)
 	owner.layout = &layout
 	owner.builders = nil
 	b := &builder{name: fmt.Sprintf("%s-job-%02d", p.Selectors.Master(), id), pool: &owner, diskWork: disk, stop: make(chan struct{}), done: make(chan error, 1)}
@@ -74,6 +73,14 @@ func (p *Pool) openBuilder(ctx context.Context, id int, disk bool) error {
 	}
 	p.builders[id-1] = b
 	return nil
+}
+
+func (p *Pool) builderMount(id int) string {
+	if p.Interactive == 2 {
+		return ""
+	}
+	dir := filepath.Dir(p.layout.Settings.MasterMount(p.Selectors.Master()))
+	return filepath.Join(dir, fmt.Sprintf("%02d", id))
 }
 
 func (p *Pool) withBuilder(ctx context.Context, id int, fn func(string) error) error {

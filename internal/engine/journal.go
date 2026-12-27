@@ -66,7 +66,8 @@ type Repository struct {
 }
 
 type Builders struct {
-	Start func(context.Context, int) error
+	Snapshot func(context.Context) error
+	Start    func(context.Context, int) error
 	// Always drain workers before publication, even on cancellation.
 	Close func() error
 }

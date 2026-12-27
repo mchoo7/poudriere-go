@@ -94,7 +94,7 @@ func (p *Pool) withPlanner(ctx context.Context, fn func(string) error) error {
 
 func (p *Pool) runBuilder(id int, root string, fn func() error) (err error) {
 	job := fmt.Sprintf("%02d", id)
-	if p.layout.mountLink != "" && p.layout.resident {
+	if p.layout.mountLink != "" && p.layout.Manual == "" {
 		root = p.layout.mountLink
 	}
 	if e := p.Hook.Call("builder", id, "start", job, root); e != nil {
@@ -110,12 +110,7 @@ func (p *Pool) runBuilder(id int, root string, fn func() error) (err error) {
 
 // Open the numbered jails between the two start_builders events when
 // hooks can observe them. Otherwise defer provisioning to the first job.
-func (p *Pool) StartBuilders(ctx context.Context, count int) error {
-	if p.freezeReference != nil {
-		if err := p.freezeReference(ctx); err != nil {
-			return err
-		}
-	}
+func (p *Pool) startBuilders(ctx context.Context, count int) error {
 	if len(p.builders) == 0 || !p.hasHook("builder", "start_builders", "build_queue") {
 		return nil
 	}

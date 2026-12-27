@@ -675,8 +675,7 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 		b.progress(id, t, o)
 	}
 	if auto && !b.dry {
-		run.Builders.Start = pool.StartBuilders
-		run.Builders.Close = pool.PrepareBuilders(g.Len() > 1)
+		run.Builders = pool.PrepareBuilders(g.Len() > 1)
 	}
 	b.publication(ctx, pool, cfg, cmd, repo, &run)
 	if !b.dry {

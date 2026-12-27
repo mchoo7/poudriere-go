@@ -513,6 +513,37 @@ func TestTestportDependencyFailure(t *testing.T) {
 	}
 }
 
+func TestTestportSnapshotWithoutDependencyBuilds(t *testing.T) {
+	c := runConfig(t)
+	c.Testport = true
+	target := task("target")
+	target.Test = true
+	g, err := Plan([]Task{target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	c.Hook = func(name string, _ int, args ...string) error {
+		if name == "start_builders" || name == "build_queue" {
+			order = append(order, name+" "+args[0])
+		}
+		return nil
+	}
+	c.Builders.Snapshot = func(context.Context) error {
+		order = append(order, "snapshot")
+		return nil
+	}
+	c.Builders.Start = func(context.Context, int) error { return errors.New("reopened dependency pool") }
+	count, err := g.Execute(t.Context(), c, func(context.Context, int, Task, io.Writer) error {
+		order = append(order, "target")
+		return nil
+	})
+	want := []string{"start_builders start", "snapshot", "start_builders stop", "build_queue start", "target", "build_queue stop"}
+	if err != nil || count != 0 || !slices.Equal(order, want) {
+		t.Fatal(order, count, err)
+	}
+}
+
 func TestTestportPublishesBeforeTesting(t *testing.T) {
 	c := runConfig(t)
 	c.Testport = true
@@ -524,6 +555,10 @@ func TestTestportPublishesBeforeTesting(t *testing.T) {
 		t.Fatal(err)
 	}
 	var order []string
+	c.Builders.Snapshot = func(context.Context) error {
+		order = append(order, "snapshot")
+		return nil
+	}
 	c.Builders.Close = func() error { order = append(order, "drain"); return nil }
 	c.Repository.Publish = func(_ context.Context, built map[string]bool) error {
 		if !built["dep"] || built["target"] {
@@ -539,7 +574,7 @@ func TestTestportPublishesBeforeTesting(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || count != 1 || !slices.Equal(order, []string{"dep", "drain", "publish", "target"}) {
+	if err != nil || count != 1 || !slices.Equal(order, []string{"snapshot", "dep", "drain", "publish", "target"}) {
 		t.Fatal(order, count, err)
 	}
 }

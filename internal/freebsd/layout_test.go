@@ -110,6 +110,38 @@ func TestIsolated(t *testing.T) {
 	}
 }
 
+func TestTestportPrivateBuilderHooks(t *testing.T) {
+	p, err := newPool([]string{"test"}, func(context.Context, io.Writer, io.Writer, string, ...string) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Testport = true
+	p.Selectors.Jail, p.Selectors.Tree = "test", "default"
+	p.copyTree = func(ctx context.Context, src, dst string) error { return os.Mkdir(dst, 0755) }
+	p.layout = &Layout{Work: t.TempDir(), Base: "/test", Ports: "/ports", Distfiles: "/cache", Packages: "/output", Task: &engine.Task{Test: true}}
+	p.layout.Settings.Data = t.TempDir()
+	link := p.layout.Settings.Data + "/.m/test-default/01"
+	var order []string
+	p.Hook = func(name string, id int, args ...string) error {
+		root, err := os.Readlink(link)
+		if name != "builder" || id != 1 || args[1] != "01" || args[2] != link || err != nil || root != p.layout.workerRoot {
+			t.Fatalf("builder hook %s %d %v, link %q: %v", name, id, args, root, err)
+		}
+		order = append(order, args[0])
+		return nil
+	}
+	err = p.withBuilder(t.Context(), 1, func(string) error {
+		order = append(order, "test")
+		return nil
+	})
+	if err != nil || strings.Join(order, " ") != "start test stop" {
+		t.Fatal(order, err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatal("builder link left behind", err)
+	}
+}
+
 func TestRejectSymlinkMountTarget(t *testing.T) {
 	r := t.TempDir()
 	if err := os.Symlink(t.TempDir(), r+"/usr"); err != nil {

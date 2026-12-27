@@ -135,6 +135,9 @@ func (p *Pool) withJail(ctx context.Context, id int, fn func(string) error) (err
 	}
 	if p.layout != nil {
 		if p.Hook != nil && p.layout.Task != nil && p.layout.RemoteConfig == nil {
+			// One-off workers, including the testport target, expose the
+			// same numbered path to hooks as resident workers.
+			p.layout.mountLink = p.builderMount(id)
 			return p.isolated(ctx, name, func(j string) error {
 				return p.runBuilder(id, p.layout.workerRoot, func() error { return fn(j) })
 			})

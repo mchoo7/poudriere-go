@@ -243,6 +243,14 @@ func (g *Graph) schedule(ctx context.Context, n int, run Worker, j *journal, dep
 	if err := j.run.Hook.Call("start_builders", 0, "start"); err != nil {
 		return err
 	}
+	// Freeze the reference once, before the first build_queue hook. If
+	// testport reuses every dependency, only the target reaches this point.
+	if snapshot := j.run.Builders.Snapshot; snapshot != nil {
+		if err := snapshot(ctx); err != nil {
+			return err
+		}
+		j.run.Builders.Snapshot = nil
+	}
 	n = min(n, len(g.tasks)-len(j.done))
 	if j.run.Builders.Start != nil {
 		if err := j.run.Builders.Start(ctx, n); err != nil {
