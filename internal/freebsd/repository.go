@@ -554,7 +554,8 @@ func (r *Repository) prepare(g *engine.Graph, force map[string]bool, clean, dry 
 			r.checks.prior = prior
 			r.checks.records = r.previous
 		}
-		for _, t := range g.Tasks() {
+		tasks := g.Tasks()
+		for _, t := range tasks {
 			if r.Testport && t.Test {
 				// The old target remains published, even when the private
 				// test uses different options.
@@ -583,7 +584,7 @@ func (r *Repository) prepare(g *engine.Graph, force map[string]bool, clean, dry 
 			// These archives belong to completed jobs, not incremental
 			// cache hits. Keep their tasks in the plan so the journal
 			// restores counters, hook state and skip propagation.
-			for _, t := range g.Tasks() {
+			for _, t := range tasks {
 				o, ok := r.Original.Results[t.Package]
 				if !ok || o.Result != "built" && o.Result != "inspected" && o.Result != "fetched" {
 					continue
@@ -611,7 +612,7 @@ func (r *Repository) prepare(g *engine.Graph, force map[string]bool, clean, dry 
 			}
 			packages := map[string]bool{}
 			origins := map[string]bool{}
-			for _, t := range g.Tasks() {
+			for _, t := range tasks {
 				if r.Testport && t.Test {
 					continue
 				}

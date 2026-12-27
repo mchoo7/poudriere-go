@@ -406,6 +406,9 @@ func (g *Graph) schedule(ctx context.Context, n int, run Worker, j *journal, dep
 	return j.run.Hook.Call("build_queue", 0, "stop")
 }
 
+// Len returns the job count without copying the dry-run order.
+func (g *Graph) Len() int { return len(g.order) }
+
 // Packages returns a dependency-first dry-run order.
 func (g *Graph) Packages() []string { return slices.Clone(g.order) }
 

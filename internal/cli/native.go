@@ -591,7 +591,7 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 	pool.Hook = b.hooks(ctx, cfg, packages)
 	if auto && !b.dry {
 		run.StartBuilders = pool.StartBuilders
-		run.CloseBuilders = pool.PrepareBuilders(len(g.Packages()) > 1)
+		run.CloseBuilders = pool.PrepareBuilders(g.Len() > 1)
 	}
 	run.Hook = func(name string, id int, args ...string) error {
 		if name == "bulk" && (cmd != "bulk" || args[0] != "done") {
@@ -652,7 +652,7 @@ func (b buildOptions) execute(ctx context.Context, pool *freebsd.Pool, cfg confi
 		return nil
 	}
 	if !b.dry {
-		size := len(g.Packages())
+		size := g.Len()
 		if run.Original != nil {
 			size -= len(run.Original.Results)
 		}
