@@ -196,10 +196,7 @@ func (p *Pool) recoverOne(ctx context.Context, work string) error {
 		case dst == root && owner.Dataset != "" && v[0] == clone && v[2] == "zfs":
 			continue
 		case strings.HasPrefix(dst, root+"/overlays/") && treeName.MatchString(strings.TrimPrefix(dst, root+"/overlays/")) && v[2] == "nullfs":
-		case dst == root+"/dev" && v[2] == "devfs":
-		case dst == root+"/dev/fd" && v[2] == "fdescfs":
-		case dst == root+"/proc" && v[2] == "procfs":
-		case dst == root+"/compat/linux/proc" && v[2] == "linprocfs":
+		case knownDevice(v[2], strings.TrimPrefix(dst, root)):
 		case v[2] == "nullfs" && p.layout.baseMount(v[0], dst, root):
 		case (dst == root+"/wrkdirs" || dst == root+"/usr/local" || dst == root+"/.p" || dst == root+"/var/db/ports") && v[2] == "tmpfs":
 		case p.layout.Settings.CacheDir != "" && v[0] == p.layout.Settings.CacheDir && dst == root+cachePath(p.layout.Settings) && v[2] == "nullfs":
@@ -213,11 +210,7 @@ func (p *Pool) recoverOne(ctx context.Context, work string) error {
 		mounts = append(mounts, dst)
 	}
 	for _, m := range slices.Backward(mounts) {
-		if m == mdWork {
-			err = p.unmountMFS(ctx, m)
-		} else {
-			err = p.unmount(ctx, m)
-		}
+		err = p.releaseMount(ctx, m, m == mdWork)
 		if err != nil {
 			return err
 		}
@@ -331,4 +324,14 @@ func (p *Pool) unmount(ctx context.Context, path string) error {
 			return ctx.Err()
 		}
 	}
+}
+
+func (p *Pool) releaseMount(ctx context.Context, path string, md bool) error {
+	if real, err := filepath.EvalSymlinks(path); err != nil || real != path {
+		return errors.New("mount path changed")
+	}
+	if md {
+		return p.unmountMFS(ctx, path)
+	}
+	return p.unmount(ctx, path)
 }

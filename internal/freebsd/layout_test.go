@@ -15,7 +15,7 @@ import (
 // Exercise the lifecycle with simulated commands. Only the temporary work
 // directory is real. Never invoke host mount, jail or ZFS tools in unit tests.
 func TestIsolated(t *testing.T) {
-	for _, scenario := range []string{"copy", "zfs", "mount-failed", "stop-failed", "cancel"} {
+	for _, scenario := range []string{"copy", "zfs", "mount-failed", "stop-failed", "cancel", "clone-failed", "unmount-failed"} {
 		t.Run(scenario, func(t *testing.T) {
 			work := t.TempDir()
 			ctx, cancel := context.WithCancel(t.Context())
@@ -28,12 +28,19 @@ func TestIsolated(t *testing.T) {
 				calls = append(calls, filepath.Base(bin)+" "+strings.Join(args, " "))
 				switch bin {
 				case "/sbin/zfs":
+					if scenario == "clone-failed" && args[0] == "clone" {
+						return errors.New("failed clone")
+					}
 					if args[0] == "clone" {
 						return os.Mkdir(strings.TrimPrefix(args[2], "mountpoint="), 0755)
 					}
 				case "/sbin/mount":
 					if scenario == "mount-failed" && strings.HasSuffix(args[len(args)-1], "/packages") {
 						return errors.New("mount error")
+					}
+				case "/sbin/umount":
+					if scenario == "unmount-failed" {
+						return errors.New("busy")
 					}
 				case jail:
 					if scenario == "stop-failed" && args[0] == "-r" {
@@ -45,7 +52,7 @@ func TestIsolated(t *testing.T) {
 			p, _ := newPool([]string{"test"}, cmd)
 			p.copyTree = func(ctx context.Context, src, dst string) error { return os.Mkdir(dst, 0755) }
 			p.layout = &Layout{Work: work, Base: "/test", Ports: "/ports", Distfiles: "/cache", Packages: "/output"}
-			if scenario == "zfs" {
+			if scenario == "zfs" || scenario == "clone-failed" {
 				p.layout.Dataset = "pool/jails/j"
 			}
 			started := false
@@ -61,6 +68,18 @@ func TestIsolated(t *testing.T) {
 			entries, _ := os.ReadDir(work)
 			if scenario == "stop-failed" {
 				if !errors.Is(err, engine.ErrBuilder) || len(entries) != 1 || !strings.HasSuffix(log, "jail -r test") {
+					t.Fatal(log, entries, err)
+				}
+				return
+			}
+			if scenario == "unmount-failed" {
+				if !errors.Is(err, engine.ErrBuilder) || len(entries) != 1 || strings.Count(log, "umount ") != 1 || strings.Contains(log, "chflags ") {
+					t.Fatal(log, entries, err)
+				}
+				return
+			}
+			if scenario == "clone-failed" {
+				if !errors.Is(err, engine.ErrBuilder) || started || len(entries) != 0 || strings.Count(log, "zfs destroy") != 1 || !strings.Contains(log, "zfs destroy pool/jails/j@") {
 					t.Fatal(log, entries, err)
 				}
 				return
