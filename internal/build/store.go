@@ -530,6 +530,10 @@ func parsePort(kind, line string) (Port, bool) {
 	if kind == "remaining" {
 		return Port{Package: origin, Status: pkg}, true
 	}
+	return portFields(kind, origin, pkg, rest), true
+}
+
+func portFields(kind, origin, pkg, rest string) Port {
 	p := Port{Package: pkg}
 	p.Origin, p.Flavor, _ = strings.Cut(origin, "@")
 	switch kind {
@@ -544,5 +548,5 @@ func parsePort(kind, line string) (Port, bool) {
 	case "ignored", "inspected", "queued":
 		p.Reason = rest
 	}
-	return p, true
+	return p
 }

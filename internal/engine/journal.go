@@ -274,36 +274,24 @@ func (j *journal) commit(o Outcome, id int) error {
 }
 
 func (j *journal) project(o Outcome) error {
-	// A builder can die after publishing its archive and built log but
-	// before acknowledging completion. Preserve both legacy records on
-	// replay while keeping the failure authoritative for the scheduler.
-	if o.LostCompletion() {
-		if err := j.project(Outcome{Package: o.Package, Result: "built", Elapsed: o.Elapsed}); err != nil {
-			return err
-		}
+	origin, pkg := j.graph.tasks[o.Package].Display()
+	blocked := o.Detail
+	if dep, ok := j.graph.tasks[blocked]; o.Result == "skipped" && ok {
+		_, blocked = dep.Display()
 	}
-	detail := strings.NewReplacer("\n", " ", "\r", " ").Replace(o.Detail)
-	switch o.Result {
-	case "built", "failed":
-		detail = strings.TrimSpace(detail + " " + strconv.Itoa(o.Elapsed))
-	case "ignored", "inspected", "fetched":
-	case "skipped":
-		if dep, ok := j.graph.tasks[o.Detail]; ok {
-			_, detail = dep.Display()
-		}
-	default:
-		return fmt.Errorf("invalid persisted result for %s", o.Package)
+	if err := record(o).Project(origin, pkg, blocked, j.writeRow); err != nil {
+		return err
 	}
-	f, err := j.r.OpenFile(".poudriere.ports."+o.Result, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0644)
+	j.done[o.Package] = o
+	return nil
+}
+
+func (j *journal) writeRow(row storage.LegacyRow) error {
+	f, err := j.r.OpenFile(".poudriere.ports."+row.Kind, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0644)
 	if err != nil {
 		return err
 	}
-	origin, pkg := j.graph.tasks[o.Package].Display()
-	if o.Result == "fetched" {
-		_, err = fmt.Fprintln(f, origin, pkg)
-	} else {
-		_, err = fmt.Fprintln(f, origin, pkg, detail)
-	}
+	_, err = fmt.Fprintln(f, row)
 	if e := f.Close(); err == nil {
 		err = e
 	}
@@ -312,17 +300,16 @@ func (j *journal) project(o Outcome) error {
 	}
 	// Category links are part of the published log layout. Recreate
 	// them from durable results when resuming after a crash.
-	category := o.Result
+	category := row.Kind
 	if category == "failed" {
 		category = "errors"
 	}
 	if category == "built" || category == "errors" || category == "fetched" || category == "ignored" && j.run.LogsForIgnored {
-		if err := point(j.r, "logs/"+category+"/"+pkg+".log", "../"+pkg+".log"); err != nil {
+		if err := point(j.r, "logs/"+category+"/"+row.Package+".log", "../"+row.Package+".log"); err != nil {
 			return err
 		}
 	}
-	j.done[o.Package] = o
-	j.counts[o.Result]++
+	j.counts[row.Kind]++
 	return nil
 }
 

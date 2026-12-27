@@ -124,45 +124,19 @@ func (r *Run) ready(tx *sql.Tx, dep int64) error {
 // ProjectedResults returns the exact legacy rows in commit order. A lost
 // worker acknowledgment can legitimately produce both a built and a failed row.
 func (d *DB) ProjectedResults(name, token string) (map[string]string, error) {
-	rows, err := d.Query(`SELECT j.origin,j.flavor,j.pkgname,j.result,j.detail,j.elapsed,coalesce(dep.pkgname,'')
- FROM builds b JOIN jobs j ON j.build_id=b.id LEFT JOIN jobs dep ON dep.id=j.blocked_by
- WHERE b.name=? AND b.token=? AND j.result<>'queued' ORDER BY j.ordinal`, name, token)
-	if err != nil {
+	var id int64
+	var tracking bool
+	if err := d.QueryRow("SELECT id,tracking FROM builds WHERE name=? AND token=?", name, token).Scan(&id, &tracking); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := map[string]*strings.Builder{}
 	for _, k := range []string{"built", "failed", "skipped", "fetched", "ignored", "inspected"} {
 		out[k] = new(strings.Builder)
 	}
-	for rows.Next() {
-		var origin, flavor, pkg, k, detail, blocked string
-		var elapsed int
-		if err = rows.Scan(&origin, &flavor, &pkg, &k, &detail, &elapsed, &blocked); err != nil {
-			return nil, err
-		}
-		if flavor != "" {
-			origin += "@" + flavor
-		}
-		if out[k] == nil {
-			return nil, fmt.Errorf("invalid outcome %q", k)
-		}
-		detail = strings.NewReplacer("\n", " ", "\r", " ").Replace(detail)
-		switch k {
-		case "built", "failed":
-			if (Result{Kind: k, Detail: detail}).LostCompletion() {
-				fmt.Fprintln(out["built"], origin, pkg, elapsed)
-			}
-			detail = strings.TrimSpace(fmt.Sprintf("%s %d", detail, elapsed))
-		case "skipped":
-			detail = blocked
-		case "fetched":
-			fmt.Fprintln(out[k], origin, pkg)
-			continue
-		}
-		fmt.Fprintln(out[k], origin, pkg, detail)
-	}
-	if err = rows.Err(); err != nil {
+	err := Completed(d, id, func(row LegacyRow, _ int) {
+		fmt.Fprintln(out[row.Kind], row)
+	})
+	if err != nil {
 		return nil, err
 	}
 	files := map[string]string{}
@@ -182,11 +156,6 @@ func (d *DB) ProjectedResults(name, token string) (map[string]string, error) {
 		files["stats_"+k] = n + "\n"
 	}
 	if err = stats.Err(); err != nil {
-		return nil, err
-	}
-	var id int64
-	var tracking bool
-	if err = d.QueryRow("SELECT id,tracking FROM builds WHERE name=? AND token=?", name, token).Scan(&id, &tracking); err != nil {
 		return nil, err
 	}
 	var queued, toBuild strings.Builder

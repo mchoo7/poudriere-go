@@ -1,6 +1,12 @@
 package storage
 
-import "database/sql"
+import (
+	"database/sql"
+	_ "embed"
+	"fmt"
+	"strconv"
+	"strings"
+)
 
 // Schema versions through 3 retained the original queued count but did
 // not identify each member of the smaller pre-build inventory.
@@ -63,6 +69,73 @@ func Remaining(db inventoryReader, buildID int64, visit func(pkg, status string)
 			return err
 		}
 		visit(pkg, status)
+	}
+	return rows.Err()
+}
+
+//go:embed completed.sql
+var completedSQL string
+
+// LegacyRow is one .poudriere.ports.* record after resolving display names.
+type LegacyRow struct {
+	Kind, Origin, Package, Fields string
+}
+
+func (r LegacyRow) String() string {
+	line := r.Origin + " " + r.Package
+	if r.Kind != "fetched" {
+		line += " " + r.Fields
+	}
+	return line
+}
+
+// Project keeps a lost worker's two public records in order. SQLite and
+// the scheduler still have one terminal outcome for this job.
+func (o Result) Project(origin, pkg, blocked string, emit func(LegacyRow) error) error {
+	row := LegacyRow{Kind: o.Kind, Origin: origin, Package: pkg}
+	detail := strings.ReplaceAll(strings.ReplaceAll(o.Detail, "\n", " "), "\r", " ")
+	switch o.Kind {
+	case "built", "failed":
+		if o.LostCompletion() {
+			if err := emit(LegacyRow{"built", origin, pkg, strconv.Itoa(o.Elapsed)}); err != nil {
+				return err
+			}
+		}
+		row.Fields = strings.TrimSpace(detail + " " + strconv.Itoa(o.Elapsed))
+	case "skipped":
+		row.Fields = blocked
+	case "fetched":
+	case "ignored", "inspected":
+		row.Fields = detail
+	default:
+		return fmt.Errorf("invalid outcome %q", o.Kind)
+	}
+	return emit(row)
+}
+
+// Completed visits the public rows in commit order for reports and crash repair.
+func Completed(db inventoryReader, id int64, visit func(LegacyRow, int)) error {
+	rows, err := db.Query(completedSQL, id)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var origin, flavor, pkg, blocked string
+		var result Result
+		var impact int
+		if err = rows.Scan(&origin, &flavor, &pkg, &result.Kind, &result.Detail, &result.Elapsed, &blocked, &impact); err != nil {
+			return err
+		}
+		if flavor != "" {
+			origin += "@" + flavor
+		}
+		if err = result.Project(origin, pkg, blocked, func(row LegacyRow) error {
+			visit(row, impact)
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	return rows.Err()
 }

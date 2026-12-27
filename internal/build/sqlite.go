@@ -506,44 +506,11 @@ func (b *Build) loadPorts(tx *sql.Tx, root *os.Root, id int64, tracking bool) er
 			return err
 		}
 	}
-	// A lost worker acknowledgment has both a built and a failed entry
-	// in the old protocol. Keep both here and only the failure in Rows.
-	rows, err := tx.Query(rowQuery+" WHERE j.build_id=? AND j.result<>'queued' ORDER BY j.ordinal", id)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var p Port
-		var kind, detail, reason, blocked string
-		var elapsed, impact int
-		if err = rows.Scan(&p.Package, &p.Origin, &p.Flavor, &kind, &detail, &elapsed, &reason, &impact, &blocked); err != nil {
-			return err
-		}
+	return storage.Completed(tx, id, func(row storage.LegacyRow, impact int) {
+		p := portFields(row.Kind, row.Origin, row.Package, row.Fields)
 		if impact > 0 {
 			b.Skipped[p.Package] = impact
 		}
-		detail = strings.ReplaceAll(strings.ReplaceAll(detail, "\n", " "), "\r", " ")
-		switch kind {
-		case "failed":
-			if (storage.Result{Kind: kind, Detail: detail}).LostCompletion() {
-				built := p
-				built.Elapsed = strconv.Itoa(elapsed)
-				b.Ports["built"] = append(b.Ports["built"], built)
-			}
-			// Preserve the shell field layout even for an empty error class.
-			fields := detail + " " + strconv.Itoa(elapsed)
-			p.Phase, fields = word(fields)
-			p.Error, fields = word(fields)
-			p.Elapsed, _ = word(fields)
-		case "built":
-			p.Elapsed = strconv.Itoa(elapsed)
-		case "ignored", "inspected":
-			p.Reason = detail
-		case "skipped":
-			p.Depends = blocked
-		}
-		b.Ports[kind] = append(b.Ports[kind], p)
-	}
-	return rows.Err()
+		b.Ports[row.Kind] = append(b.Ports[row.Kind], p)
+	})
 }
