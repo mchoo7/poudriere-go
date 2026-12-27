@@ -56,35 +56,20 @@ function connect() {
         return row;
     }
 
-    // Package hints allow an in-place patch when the visible window is
-    // stable. A filter, skip chain, missed event or sort can affect other
-    // rows. Always validate the order before touching the table.
-    function patchPackages(table, data, changed) {
-        if (!changed?.length || table.rows.length !== data.order.length) return false;
-        const packages = new Set(changed);
-        const patches = [];
-        for (const [i, key] of data.order.entries()) {
-            const old = table.rows[i];
-            if (old.dataset.hash === key) continue;
-            if (!packages.has(old.dataset.package) || !data.changed[key]) return false;
-            const row = newRow(data, key);
-            if (row.dataset.package !== old.dataset.package) return false;
-            patches.push([old, row]);
-        }
-        for (const [old, row] of patches) old.replaceWith(row);
-        return true;
-    }
-
-    function applyDelta(data, changed) {
+    // Rendered hashes cover every visible change, even across missed events
+    // and page boundaries. Replace obsolete rows without moving their neighbors.
+    function applyDelta(data) {
         const table = document.querySelector("#live-rows");
-        if (!patchPackages(table, data, changed)) {
-            const existing = new Map([...table.rows].map(row => [row.dataset.hash, row]));
-            data.order.forEach((key, i) => {
-                const row = existing.get(key) || newRow(data, key);
-                if (table.rows[i] !== row) table.insertBefore(row, table.rows[i] || null);
-            });
-            while (table.rows.length > data.order.length) table.deleteRow(-1);
-        }
+        const existing = new Map([...table.rows].map(row => [row.dataset.hash, row]));
+        const keep = new Set(data.order);
+        data.order.forEach((key, i) => {
+            const current = table.rows[i];
+            if (current?.dataset.hash === key) return;
+            const row = existing.get(key) || newRow(data, key);
+            if (current && !keep.has(current.dataset.hash)) current.replaceWith(row);
+            else table.insertBefore(row, current || null);
+        });
+        while (table.rows.length > data.order.length) table.deleteRow(-1);
         document.querySelector("#live-table").hidden = !data.order.length;
         document.querySelector("#live-empty").hidden = !!data.order.length;
         for (const id of ["summary", "pager"]) {
@@ -102,7 +87,7 @@ function connect() {
     let pending = false;
     // Only the visible, server-paginated page is refreshed. Keep the user's
     // search form, scroll positions and expanded dependency chains intact.
-    async function refresh(changed) {
+    async function refresh() {
         if (refreshing || document.hidden) { pending = true; return; }
         refreshing = true;
         pending = false;
@@ -121,7 +106,7 @@ function connect() {
             const scroll = main.querySelector(".scroll")?.scrollLeft;
             const open = new Set([...main.querySelectorAll("details[open]")].map(el => el.dataset.package));
             if (res.headers.get("Content-Type")?.startsWith("application/json")) {
-                applyDelta(await res.json(), changed);
+                applyDelta(await res.json());
             } else {
                 const fresh = new DOMParser().parseFromString(await res.text(), "text/html");
                 const updated = fresh.querySelector("main");
@@ -144,7 +129,7 @@ function connect() {
             if (pending && !document.hidden) refresh();
         }
     }
-    stream.addEventListener("snapshot", event => refresh(JSON.parse(event.data).changed));
+    stream.addEventListener("snapshot", refresh);
     document.addEventListener("visibilitychange", () => { if (pending && !document.hidden) refresh(); });
 
     if (body.kind === "log") {
